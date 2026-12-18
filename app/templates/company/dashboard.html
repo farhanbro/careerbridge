@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block title %}Company Dashboard | CareerBridge BRAC{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ company.company_name }}</h1>
+    <p class="page-subtitle">
+      Industry: <strong>{{ company.industry }}</strong> &bull;
+      Verification:
+      {% if company.is_verified %}
+        <span class="badge badge-success">Verified Partner</span>
+      {% else %}
+        <span class="badge badge-warning">Pending Admin Verification</span>
+      {% endif %}
+    </p>
+  </div>
+  <div style="display:flex;gap:0.6rem;flex-wrap:wrap;">
+    <a href="/company/opportunities" class="btn btn-primary">Manage Opportunities</a>
+    <a href="/company/applicants" class="btn btn-outline">Review Applicants</a>
+  </div>
+</div>
+
+{% if not company.is_verified %}
+  <div class="alert alert-warning">
+    <strong>Verification Pending:</strong> Your company account is awaiting verification by a CareerBridge BRAC Administrator. Posting new opportunities is disabled until approved.
+  </div>
+{% endif %}
+
+<section class="grid-4">
+  <div class="metric-card">
+    <div class="metric-label">Total Postings</div>
+    <div class="metric-value">{{ metrics.total_opportunities }}</div>
+    <div class="metric-note">{{ metrics.open_opportunities }} currently open</div>
+  </div>
+  <div class="metric-card">
+    <div class="metric-label">Total Applicants</div>
+    <div class="metric-value">{{ metrics.total_applicants }}</div>
+    <div class="metric-note">Across all postings</div>
+  </div>
+  <div class="metric-card">
+    <div class="metric-label">Shortlisted / Scheduled</div>
+    <div class="metric-value">{{ metrics.shortlisted_count }}</div>
+    <div class="metric-note">Ready for interviews</div>
+  </div>
+  <div class="metric-card">
+    <div class="metric-label">Interviews Booked</div>
+    <div class="metric-value">{{ metrics.interviews_count }}</div>
+    <div class="metric-note"><a href="/company/interviews">Open scheduler &rarr;</a></div>
+  </div>
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <div class="card-header">
+      <h2 class="card-title">Top Ranked Applicants</h2>
+      <a href="/company/applicants" class="btn btn-outline btn-sm">All Applicants</a>
+    </div>
+    {% if top_applicants %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Candidate</th>
+              <th>Role</th>
+              <th>Probability</th>
+              <th>Stage</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for app in top_applicants %}
+              <tr>
+                <td>
+                  <strong>{{ app.student.full_name }}</strong><br>
+                  <span style="font-size:0.78rem;color:#64748b;">{{ app.student.department }} &bull; CGPA {{ '%.2f'|format(app.student.cgpa) }}</span>
+                </td>
+                <td>{{ app.opportunity.title }}</td>
+                <td>
+                  <strong>{{ '%.1f'|format(app.eligibility_review.probability_score) if app.eligibility_review else '0.0' }}%</strong>
+                </td>
+                <td>
+                  <span class="badge {% if app.status.value == 'ACCEPTED' %}badge-success{% elif app.status.value == 'REJECTED' %}badge-danger{% elif app.status.value in ['SHORTLISTED', 'INTERVIEW_SCHEDULED'] %}badge-info{% else %}badge-warning{% endif %}">
+                    {{ app.status.value.replace('_', ' ') }}
+                  </span>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p style="color:#64748b;">No applicants received yet.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <h2 class="card-title">Recent Opportunities</h2>
+      <a href="/company/opportunities" class="btn btn-outline btn-sm">Manage All</a>
+    </div>
+    {% if opportunities %}
+      {% for opp in opportunities %}
+        <div style="padding:0.75rem 0;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;gap:0.75rem;">
+          <div>
+            <strong style="color:#0b2d5c;">{{ opp.title }}</strong>
+            <div style="font-size:0.8rem;color:#64748b;">
+              {{ opp.type.value.replace('_', ' ') }} &bull; Min CGPA {{ '%.2f'|format(opp.min_cgpa) }} &bull; Deadline {{ opp.deadline }}
+            </div>
+          </div>
+          <span class="badge {% if opp.status.value == 'OPEN' %}badge-success{% else %}badge-neutral{% endif %}">
+            {{ opp.status.value }}
+          </span>
+        </div>
+      {% endfor %}
+    {% else %}
+      <p style="color:#64748b;">No opportunities posted yet.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

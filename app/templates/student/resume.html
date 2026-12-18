@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Resume Builder &amp; Skill Gaps | CareerBridge BRAC{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Resume Builder &amp; Skill Gap Engine</h1>
+    <p class="page-subtitle">Updating your CGPA, experience, or skills automatically recalculates all application match scores.</p>
+  </div>
+  <a href="/student/resume/pdf" class="btn btn-navy">Generate PDF Resume (BRAC CV)</a>
+</div>
+
+<div class="grid-2">
+  <section class="card">
+    <div class="card-header">
+      <h2 class="card-title">Edit Student Profile &amp; CV Data</h2>
+      <span class="badge badge-info">ID: {{ student.brac_id }}</span>
+    </div>
+
+    <form action="/student/resume" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+      <div class="form-grid">
+        <div class="form-group">
+          <label class="form-label">Full Name</label>
+          <input class="form-control" name="full_name" value="{{ student.full_name }}" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Department</label>
+          <input class="form-control" name="department" value="{{ student.department }}" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">CGPA (0.00 - 4.00)</label>
+          <input class="form-control" name="cgpa" type="number" step="0.01" min="0" max="4" value="{{ '%.2f'|format(student.cgpa) }}" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Experience (Years)</label>
+          <input class="form-control" name="experience_years" type="number" step="0.5" min="0" max="30" value="{{ '%.1f'|format(student.experience_years) }}" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Phone</label>
+          <input class="form-control" name="phone" value="{{ student.phone or '' }}">
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Skills (tag-based &mdash; press Enter or comma)</label>
+        <div class="tag-input-box" data-skill-input>
+          <input type="hidden" name="skills" value="{{ student.skills|join(', ') }}">
+          <span class="tag-pills-list" style="display:contents;"></span>
+          <input type="text" class="tag-text-input" placeholder="Add skill tag...">
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Bio / Career Objective</label>
+        <textarea class="form-control" name="bio" rows="3">{{ student.bio or '' }}</textarea>
+      </div>
+
+      <div style="display:flex;gap:0.75rem;flex-wrap:wrap;">
+        <button type="submit" class="btn btn-primary">Save &amp; Recalculate Match Scores</button>
+        <a href="/student/resume/pdf" class="btn btn-outline">Download PDF CV</a>
+      </div>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <h2 class="card-title">Skill Gap Recommendations</h2>
+      <span class="badge badge-warning">High-Impact</span>
+    </div>
+
+    {% if top_missing_skills %}
+      <p style="font-size:0.86rem;color:#475569;margin-top:0;">
+        Top in-demand skills missing from your profile across active opportunities:
+      </p>
+      <div class="skill-tags" style="margin-bottom:1rem;">
+        {% for skill_name, freq in top_missing_skills %}
+          <span class="skill-chip missing">{{ skill_name }} (needed by {{ freq }} role{{ 's' if freq > 1 else '' }})</span>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="alert alert-success">Your current skill set covers all open opportunities!</div>
+    {% endif %}
+
+    <h3 style="font-size:0.96rem;color:#0b2d5c;margin:1rem 0 0.5rem;">Per-Opportunity Match &amp; Skill Gap</h3>
+    <div style="max-height:380px;overflow-y:auto;">
+      {% for item in opp_gaps %}
+        {% set opp = item.opportunity %}
+        {% set m = item.match %}
+        <div style="padding:0.7rem 0;border-bottom:1px solid #e2e8f0;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:0.9rem;color:#0b2d5c;">{{ opp.title }}</strong>
+            <span class="badge {% if m.probability_score >= 75 %}badge-success{% elif m.probability_score >= 55 %}badge-info{% else %}badge-warning{% endif %}">
+              {{ '%.1f'|format(m.probability_score) }}% Match
+            </span>
+          </div>
+          <div style="font-size:0.78rem;color:#64748b;">{{ opp.company.company_name }}</div>
+          {% if m.missing_skills %}
+            <div style="margin-top:0.35rem;font-size:0.78rem;color:#9a3412;">
+              Missing:
+              {% for miss in m.missing_skills %}
+                <span class="skill-chip missing">{{ miss }}</span>
+              {% endfor %}
+            </div>
+          {% else %}
+            <div style="margin-top:0.3rem;font-size:0.78rem;color:#15803d;">All required skills present</div>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+{% endblock %}

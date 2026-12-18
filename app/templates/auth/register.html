@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block title %}Register | CareerBridge BRAC{% endblock %}
+{% block body_class %}auth-body{% endblock %}
+{% block main_class %}{% endblock %}
+
+{% block content %}
+<div style="max-width:740px;margin:2rem auto;padding:1rem;">
+  <section class="auth-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;margin-bottom:1rem;">
+      <div>
+        <h1 style="margin:0;font-size:1.45rem;color:#0b2d5c;">Create CareerBridge Account</h1>
+        <p style="margin:0.2rem 0 0;color:#475569;font-size:0.86rem;">Join as a BRAC University Student, Partner Company, or Administrator</p>
+      </div>
+      <a href="/auth/login" class="btn btn-outline btn-sm">Back to Login</a>
+    </div>
+
+    {% if error %}
+      <div class="alert alert-danger">{{ error }}</div>
+    {% endif %}
+    <div id="client-register-error" class="alert alert-danger hidden"></div>
+
+    <form id="register-form" action="/auth/register" method="post" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+      <div class="form-grid">
+        <div class="form-group">
+          <label class="form-label" for="register-role">Account Role</label>
+          <select class="form-control" id="register-role" name="role">
+            <option value="STUDENT" {% if form_data.get('role', 'STUDENT') == 'STUDENT' %}selected{% endif %}>Student (BRACU)</option>
+            <option value="COMPANY" {% if form_data.get('role') == 'COMPANY' %}selected{% endif %}>Company / Recruiter</option>
+            <option value="ADMIN" {% if form_data.get('role') == 'ADMIN' %}selected{% endif %}>Administrator</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="reg-email">Email Address</label>
+          <input class="form-control" id="reg-email" name="email" type="email" value="{{ form_data.get('email', '') }}" placeholder="name@g.bracu.ac.bd" required>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="reg-password">Password (min 8 chars)</label>
+          <input class="form-control" id="reg-password" name="password" type="password" minlength="8" required>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="reg-confirm">Confirm Password</label>
+          <input class="form-control" id="reg-confirm" name="confirm_password" type="password" minlength="8" required>
+        </div>
+      </div>
+
+      <!-- Student Fields -->
+      <div id="student-fields">
+        <h3 style="margin:0.5rem 0 0.75rem;font-size:1rem;color:#0b2d5c;">Student Profile Details</h3>
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label">BRAC Student ID</label>
+            <input class="form-control" name="brac_id" value="{{ form_data.get('brac_id', '') }}" placeholder="e.g., 22101145">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Full Name</label>
+            <input class="form-control" name="student_full_name" value="{{ form_data.get('student_full_name', '') }}" placeholder="Your full name">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Department</label>
+            <input class="form-control" name="department" value="{{ form_data.get('department', 'CSE') }}" placeholder="CSE / EEE / BBA">
+          </div>
+          <div class="form-group">
+            <label class="form-label">CGPA (0.00 - 4.00)</label>
+            <input class="form-control" name="cgpa" type="number" step="0.01" min="0" max="4" value="{{ form_data.get('cgpa', '3.50') }}">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Experience (Years)</label>
+            <input class="form-control" name="experience_years" type="number" step="0.5" min="0" max="30" value="{{ form_data.get('experience_years', '0.5') }}">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Phone Number</label>
+            <input class="form-control" name="phone" value="{{ form_data.get('phone', '') }}" placeholder="+880 17...">
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Skills (press Enter or comma to add tags)</label>
+          <div class="tag-input-box" data-skill-input>
+            <input type="hidden" name="skills" value="{{ form_data.get('skills', 'Python, SQL') }}">
+            <span class="tag-pills-list" style="display:contents;"></span>
+            <input type="text" class="tag-text-input" placeholder="Add skill e.g. FastAPI, React, Data Analysis">
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Short Bio</label>
+          <textarea class="form-control" name="bio" rows="2" placeholder="Academic interests, projects, and career goals...">{{ form_data.get('bio', '') }}</textarea>
+        </div>
+      </div>
+
+      <!-- Company Fields -->
+      <div id="company-fields" class="hidden">
+        <h3 style="margin:0.5rem 0 0.75rem;font-size:1rem;color:#0b2d5c;">Company Details</h3>
+        <div class="alert alert-warning" style="font-size:0.84rem;">
+          New company accounts default to <strong>Pending Verification</strong> until approved by a CareerBridge BRAC Admin.
+        </div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label">Company Name</label>
+            <input class="form-control" name="company_name" value="{{ form_data.get('company_name', '') }}" placeholder="e.g., Pathao Ltd.">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Industry</label>
+            <input class="form-control" name="industry" value="{{ form_data.get('industry', '') }}" placeholder="FinTech / Software / Telecom">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Website</label>
+            <input class="form-control" name="website" value="{{ form_data.get('website', '') }}" placeholder="https://example.com">
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Company Description</label>
+          <textarea class="form-control" name="company_description" rows="2" placeholder="Overview of your engineering/business teams...">{{ form_data.get('company_description', '') }}</textarea>
+        </div>
+      </div>
+
+      <!-- Admin Fields -->
+      <div id="admin-fields" class="hidden">
+        <h3 style="margin:0.5rem 0 0.75rem;font-size:1rem;color:#0b2d5c;">Administrator Details</h3>
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label">Full Name</label>
+            <input class="form-control" name="admin_full_name" value="{{ form_data.get('admin_full_name', '') }}" placeholder="Administrator name">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Admin Level</label>
+            <select class="form-control" name="admin_level">
+              <option value="SYSTEM_ADMIN">System Admin</option>
+              <option value="OCSAR_COORDINATOR">OCSAR Coordinator</option>
+              <option value="MODERATOR">Moderator</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <button type="submit" class="btn btn-primary" style="width:100%;margin-top:0.5rem;">Create Account</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

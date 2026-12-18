@@ -1,0 +1,231 @@
+{% extends "base.html" %}
+{% block title %}Manage Opportunities | CareerBridge BRAC{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Opportunity Posting &amp; Management</h1>
+    <p class="page-subtitle">Create, edit, search, and toggle internship or full-time roles for BRAC University students.</p>
+  </div>
+  <a href="/company/applicants" class="btn btn-outline">View Applicants</a>
+</div>
+
+{% if not company.is_verified %}
+  <div class="alert alert-warning">
+    Your company account is currently <strong>Pending Verification</strong>. Once an Admin verifies {{ company.company_name }}, you can publish new opportunities.
+  </div>
+{% else %}
+<section class="card" style="margin-bottom:1.25rem;">
+  <div class="card-header">
+    <h2 class="card-title">Post New Opportunity</h2>
+    <span class="badge badge-success">Verified Recruiter</span>
+  </div>
+  <form action="/company/opportunities" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="form-grid">
+      <div class="form-group">
+        <label class="form-label">Role Title</label>
+        <input class="form-control" name="title" placeholder="e.g., Junior Backend Engineer" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Type</label>
+        <select class="form-control" name="opp_type">
+          {% for t in opportunity_types %}
+            <option value="{{ t }}">{{ t.replace('_', ' ') }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Minimum CGPA</label>
+        <input class="form-control" name="min_cgpa" type="number" step="0.01" min="0" max="4" value="3.00" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Required Experience (Years)</label>
+        <input class="form-control" name="required_exp" type="number" step="0.5" min="0" max="20" value="0.5" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Application Deadline</label>
+        <input class="form-control" name="deadline" type="date" min="{{ today_iso }}" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Initial Status</label>
+        <select class="form-control" name="opp_status">
+          <option value="OPEN">OPEN</option>
+          <option value="CLOSED">CLOSED</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label">Required Skills (press Enter or comma to add tags)</label>
+      <div class="tag-input-box" data-skill-input>
+        <input type="hidden" name="required_skills" value="Python, SQL">
+        <span class="tag-pills-list" style="display:contents;"></span>
+        <input type="text" class="tag-text-input" placeholder="e.g., FastAPI, Docker, React">
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label">Description &amp; Responsibilities</label>
+      <textarea class="form-control" name="description" rows="2" placeholder="Role expectations, team stack, and benefits..." required></textarea>
+    </div>
+
+    <button type="submit" class="btn btn-primary">Publish Opportunity</button>
+  </form>
+</section>
+{% endif %}
+
+<section class="card">
+  <div class="card-header">
+    <h2 class="card-title">Your Posted Opportunities ({{ opportunities|length }})</h2>
+  </div>
+
+  <form method="get" action="/company/opportunities" class="filter-bar">
+    <input class="form-control" type="text" name="q" value="{{ filters.q }}" placeholder="Live search title or skill..." data-live-search=".company-opp-row">
+    <select class="form-control" name="status_filter">
+      <option value="">All Statuses</option>
+      {% for s in opportunity_statuses %}
+        <option value="{{ s }}" {% if filters.status_filter == s %}selected{% endif %}>{{ s }}</option>
+      {% endfor %}
+    </select>
+    <select class="form-control" name="opp_type">
+      <option value="">All Types</option>
+      {% for t in opportunity_types %}
+        <option value="{{ t }}" {% if filters.opp_type == t %}selected{% endif %}>{{ t.replace('_', ' ') }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+    <a href="/company/opportunities" class="btn btn-outline btn-sm">Reset</a>
+  </form>
+
+  {% if opportunities %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Title &amp; Skills</th>
+            <th>Criteria</th>
+            <th>Deadline</th>
+            <th>Applicants</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for opp in opportunities %}
+            <tr class="company-opp-row" data-search-text="{{ opp.title }} {{ opp.type.value }} {{ opp.required_skills|join(' ') }}">
+              <td>
+                <strong style="color:#0b2d5c;">{{ opp.title }}</strong><br>
+                <span class="badge badge-info">{{ opp.type.value.replace('_', ' ') }}</span>
+                <div class="skill-tags">
+                  {% for sk in opp.required_skills %}
+                    <span class="skill-chip">{{ sk }}</span>
+                  {% endfor %}
+                </div>
+              </td>
+              <td>
+                CGPA &ge; {{ '%.2f'|format(opp.min_cgpa) }}<br>
+                Exp &ge; {{ '%.1f'|format(opp.required_exp) }} yrs
+              </td>
+              <td>{{ opp.deadline }}</td>
+              <td><strong>{{ opp.applications|length }}</strong></td>
+              <td>
+                <span class="badge {% if opp.status.value == 'OPEN' %}badge-success{% else %}badge-neutral{% endif %}">
+                  {{ opp.status.value }}
+                </span>
+              </td>
+              <td>
+                <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+                  <button
+                    type="button"
+                    class="btn btn-outline btn-sm"
+                    data-edit-opp
+                    data-id="{{ opp.opportunity_id }}"
+                    data-title="{{ opp.title }}"
+                    data-type="{{ opp.type.value }}"
+                    data-min-cgpa="{{ '%.2f'|format(opp.min_cgpa) }}"
+                    data-req-exp="{{ '%.1f'|format(opp.required_exp) }}"
+                    data-deadline="{{ opp.deadline }}"
+                    data-status="{{ opp.status.value }}"
+                    data-description="{{ opp.description }}"
+                    data-skills="{{ opp.required_skills|join(', ') }}"
+                  >Edit</button>
+
+                  <form action="/company/opportunities/{{ opp.opportunity_id }}/toggle-status" method="post" style="margin:0;">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit" class="btn btn-outline btn-sm">
+                      {{ 'Close' if opp.status.value == 'OPEN' else 'Reopen' }}
+                    </button>
+                  </form>
+
+                  <form action="/company/opportunities/{{ opp.opportunity_id }}/delete" method="post" style="margin:0;" onsubmit="return confirm('Delete this opportunity and its applications?');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p style="color:#64748b;">No opportunities found.</p>
+  {% endif %}
+</section>
+
+<!-- Edit Opportunity Modal -->
+<div id="edit-opp-modal" class="modal-backdrop">
+  <div class="modal-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;">
+      <h2 style="margin:0;color:#0b2d5c;">Edit Opportunity</h2>
+      <button type="button" class="btn btn-outline btn-sm" data-modal-close>Close</button>
+    </div>
+    <form id="edit-opp-form" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="form-group">
+        <label class="form-label">Title</label>
+        <input class="form-control" name="title" required>
+      </div>
+      <div class="form-grid">
+        <div class="form-group">
+          <label class="form-label">Type</label>
+          <select class="form-control" name="opp_type">
+            {% for t in opportunity_types %}
+              <option value="{{ t }}">{{ t.replace('_', ' ') }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Status</label>
+          <select class="form-control" name="opp_status">
+            <option value="OPEN">OPEN</option>
+            <option value="CLOSED">CLOSED</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Min CGPA</label>
+          <input class="form-control" name="min_cgpa" type="number" step="0.01" min="0" max="4" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Required Exp (Years)</label>
+          <input class="form-control" name="required_exp" type="number" step="0.5" min="0" max="20" required>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Deadline</label>
+        <input class="form-control" name="deadline" type="date" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Required Skills (comma-separated)</label>
+        <input class="form-control" name="required_skills">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Description</label>
+        <textarea class="form-control" name="description" rows="3" required></textarea>
+      </div>
+      <button type="submit" class="btn btn-primary" style="width:100%;">Save Changes</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

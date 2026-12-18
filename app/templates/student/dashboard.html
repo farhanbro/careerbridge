@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}Student Dashboard | CareerBridge BRAC{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Welcome, {{ student.full_name }}</h1>
+    <p class="page-subtitle">
+      BRAC ID: <strong>{{ student.brac_id }}</strong> &bull;
+      Dept: <strong>{{ student.department }}</strong> &bull;
+      CGPA: <strong>{{ '%.2f'|format(student.cgpa) }}</strong> &bull;
+      Experience: <strong>{{ '%.1f'|format(student.experience_years) }} yrs</strong>
+    </p>
+  </div>
+  <div style="display:flex;gap:0.6rem;flex-wrap:wrap;">
+    <a href="/student/opportunities" class="btn btn-primary">Browse Opportunities</a>
+    <a href="/student/resume/pdf" class="btn btn-navy">Generate PDF Resume</a>
+  </div>
+</div>
+
+<section class="grid-4">
+  <div class="metric-card">
+    <div class="metric-label">Eligible Open Roles</div>
+    <div class="metric-value">{{ metrics.eligible_roles }} / {{ metrics.open_roles }}</div>
+    <div class="metric-note">Based on CGPA, Exp &amp; Skills</div>
+  </div>
+  <div class="metric-card">
+    <div class="metric-label">Applications Sent</div>
+    <div class="metric-value">{{ metrics.applications_count }}</div>
+    <div class="metric-note">{{ metrics.shortlisted_count }} shortlisted / accepted</div>
+  </div>
+  <div class="metric-card">
+    <div class="metric-label">Avg Match Probability</div>
+    <div class="metric-value">{{ '%.1f'|format(metrics.avg_probability) }}%</div>
+    <div class="metric-note">Weighted 40/35/25 score</div>
+  </div>
+  <div class="metric-card">
+    <div class="metric-label">Scheduled Interviews</div>
+    <div class="metric-value">{{ metrics.active_interviews }}</div>
+    <div class="metric-note"><a href="/student/interviews">Manage schedule &rarr;</a></div>
+  </div>
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <div class="card-header">
+      <h2 class="card-title">Top Career Matches for You</h2>
+      <a href="/student/opportunities" class="btn btn-outline btn-sm">View All</a>
+    </div>
+
+    {% if top_matches %}
+      {% for item in top_matches %}
+        {% set opp = item.opportunity %}
+        {% set m = item.match %}
+        <div style="padding:0.9rem 0;border-bottom:1px solid #e2e8f0;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;flex-wrap:wrap;">
+            <div>
+              <strong style="color:#0b2d5c;">{{ opp.title }}</strong>
+              <div style="font-size:0.84rem;color:#475569;">
+                {{ opp.company.company_name }} &bull; {{ opp.type.value.replace('_', ' ') }} &bull; Deadline: {{ opp.deadline }}
+              </div>
+            </div>
+            <span class="badge {% if m.probability_score >= 75 %}badge-success{% elif m.probability_score >= 55 %}badge-info{% else %}badge-warning{% endif %}">
+              {{ '%.1f'|format(m.probability_score) }}% Match
+            </span>
+          </div>
+
+          <div style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.55rem;">
+            <span class="badge {% if m.cgpa_pass %}badge-success{% else %}badge-danger{% endif %}">
+              CGPA &ge; {{ '%.2f'|format(opp.min_cgpa) }}: {{ 'PASS' if m.cgpa_pass else 'FAIL' }}
+            </span>
+            <span class="badge {% if m.exp_pass %}badge-success{% else %}badge-danger{% endif %}">
+              Exp &ge; {{ '%.1f'|format(opp.required_exp) }}y: {{ 'PASS' if m.exp_pass else 'FAIL' }}
+            </span>
+            <span class="badge {% if m.skills_pass %}badge-success{% else %}badge-warning{% endif %}">
+              Skills {{ '%.0f'|format(m.skill_match_pct) }}%
+            </span>
+          </div>
+
+          {% if m.missing_skills %}
+            <div style="margin-top:0.5rem;font-size:0.8rem;color:#9a3412;">
+              <strong>Missing High-Impact Skills:</strong>
+              {% for sk in m.missing_skills %}
+                <span class="skill-chip missing">{{ sk }}</span>
+              {% endfor %}
+            </div>
+          {% else %}
+            <div style="margin-top:0.45rem;font-size:0.8rem;color:#15803d;">
+              All required skills matched!
+            </div>
+          {% endif %}
+
+          <div style="margin-top:0.65rem;">
+            {% if item.already_applied %}
+              <button type="button" class="btn btn-outline btn-sm" disabled>Already Applied</button>
+            {% else %}
+              <button type="button" class="btn btn-primary btn-sm" data-apply-btn data-opportunity-id="{{ opp.opportunity_id }}">
+                One-Click Apply
+              </button>
+            {% endif %}
+          </div>
+        </div>
+      {% endfor %}
+    {% else %}
+      <p style="color:#64748b;">No open opportunities available yet.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <h2 class="card-title">Recent Application Activity</h2>
+      <a href="/student/applications" class="btn btn-outline btn-sm">All Applications</a>
+    </div>
+
+    {% if recent_applications %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Role</th>
+              <th>Match</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for app in recent_applications %}
+              <tr>
+                <td>
+                  <strong>{{ app.opportunity.title }}</strong><br>
+                  <span style="font-size:0.8rem;color:#64748b;">{{ app.opportunity.company.company_name }}</span>
+                </td>
+                <td>
+                  {% if app.eligibility_review %}
+                    <strong>{{ '%.1f'|format(app.eligibility_review.probability_score) }}%</strong>
+                  {% else %}
+                    &mdash;
+                  {% endif %}
+                </td>
+                <td>
+                  <span class="badge {% if app.status.value == 'ACCEPTED' %}badge-success{% elif app.status.value == 'REJECTED' %}badge-danger{% elif app.status.value in ['SHORTLISTED', 'INTERVIEW_SCHEDULED'] %}badge-info{% else %}badge-warning{% endif %}">
+                    {{ app.status.value.replace('_', ' ') }}
+                  </span>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p style="color:#64748b;">You haven't applied to any roles yet. Start exploring matching opportunities!</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

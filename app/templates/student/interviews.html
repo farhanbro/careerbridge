@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}My Interviews | CareerBridge BRAC{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Scheduled Interviews</h1>
+    <p class="page-subtitle">Confirm your availability or request a reschedule directly with recruiters.</p>
+  </div>
+  <a href="/student/applications" class="btn btn-outline">Back to Applications</a>
+</div>
+
+{% if interviews %}
+  <div class="grid-2">
+    {% for iv in interviews %}
+      {% set app = iv.application %}
+      <section class="card">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;">
+          <div>
+            <h2 style="margin:0;font-size:1.1rem;color:#0b2d5c;">{{ app.opportunity.title }}</h2>
+            <p style="margin:0.2rem 0 0;font-size:0.86rem;color:#475569;">{{ app.opportunity.company.company_name }}</p>
+          </div>
+          <span id="iv-badge-{{ iv.interview_id }}" class="badge {% if iv.confirmation_status.value == 'CONFIRMED' %}badge-success{% elif iv.confirmation_status.value == 'RESCHEDULE_REQUESTED' %}badge-warning{% else %}badge-info{% endif %}">
+            {{ iv.confirmation_status.value.replace('_', ' ') }}
+          </span>
+        </div>
+
+        <div style="margin:0.9rem 0;padding:0.75rem;background:#f8fafc;border-radius:8px;border:1px solid #e2e8f0;font-size:0.88rem;">
+          <div><strong>Date:</strong> {{ iv.interview_date }}</div>
+          <div><strong>Time Slot:</strong> {{ iv.time_slot }}</div>
+          <div><strong>Format:</strong> {{ iv.format.value.replace('_', ' ') }}</div>
+          <div><strong>Location / Link:</strong> {{ iv.location_or_link }}</div>
+        </div>
+
+        <div style="display:flex;gap:0.6rem;flex-wrap:wrap;">
+          <button type="button" class="btn btn-success btn-sm" data-interview-respond data-interview-id="{{ iv.interview_id }}" data-decision="CONFIRMED">
+            Confirm Attendance
+          </button>
+          <button type="button" class="btn btn-outline btn-sm" data-interview-respond data-interview-id="{{ iv.interview_id }}" data-decision="RESCHEDULE_REQUESTED">
+            Request Reschedule
+          </button>
+        </div>
+      </section>
+    {% endfor %}
+  </div>
+{% else %}
+  <div class="card">
+    <p style="margin:0;color:#64748b;">No interviews scheduled for you yet.</p>
+  </div>
+{% endif %}
+{% endblock %}

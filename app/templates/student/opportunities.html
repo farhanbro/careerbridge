@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Browse Opportunities | CareerBridge BRAC{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Career &amp; Internship Opportunities</h1>
+    <p class="page-subtitle">Sorted by your personalized CareerBridge weighted shortlisting probability.</p>
+  </div>
+  <a href="/student/resume" class="btn btn-outline">Update Skills &amp; Profile</a>
+</div>
+
+<section class="card" style="margin-bottom:1.25rem;">
+  <form method="get" action="/student/opportunities" class="filter-bar" style="margin-bottom:0;">
+    <input class="form-control" type="text" name="q" value="{{ filters.q }}" placeholder="Search title, company, or skill..." data-live-search=".opp-card">
+    <select class="form-control" name="opp_type">
+      <option value="">All Job Types</option>
+      {% for t in opportunity_types %}
+        <option value="{{ t }}" {% if filters.opp_type == t %}selected{% endif %}>{{ t.replace('_', ' ') }}</option>
+      {% endfor %}
+    </select>
+    <label style="display:inline-flex;align-items:center;gap:0.4rem;font-size:0.88rem;font-weight:600;color:#0b2d5c;">
+      <input type="checkbox" name="eligible_only" value="1" {% if filters.eligible_only == '1' %}checked{% endif %}>
+      Eligible Only
+    </label>
+    <button type="submit" class="btn btn-primary btn-sm">Apply Filters</button>
+    <a href="/student/opportunities" class="btn btn-outline btn-sm">Reset</a>
+  </form>
+</section>
+
+{% if cards %}
+  <div class="grid-2">
+    {% for item in cards %}
+      {% set opp = item.opportunity %}
+      {% set m = item.match %}
+      <article class="card opp-card" data-search-text="{{ opp.title }} {{ opp.company.company_name }} {{ opp.description }} {{ opp.required_skills|join(' ') }}">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;">
+          <div>
+            <span class="badge badge-info">{{ opp.type.value.replace('_', ' ') }}</span>
+            <h2 style="margin:0.4rem 0 0.2rem;font-size:1.15rem;color:#0b2d5c;">{{ opp.title }}</h2>
+            <div style="font-size:0.88rem;color:#475569;font-weight:600;">
+              {{ opp.company.company_name }} &bull; {{ opp.company.industry }}
+            </div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:1.25rem;font-weight:800;color:#0b2d5c;">{{ '%.1f'|format(m.probability_score) }}%</div>
+            <div style="font-size:0.72rem;color:#64748b;">Shortlist Probability</div>
+          </div>
+        </div>
+
+        <div class="prob-meter">
+          <div class="prob-fill" style="width:{{ m.probability_score }}%;"></div>
+        </div>
+
+        <p style="font-size:0.88rem;color:#334155;margin:0.8rem 0;">{{ opp.description }}</p>
+
+        <!-- Eligibility Pass/Fail Criteria Badges -->
+        <div style="display:flex;flex-wrap:wrap;gap:0.45rem;margin-bottom:0.65rem;">
+          <span class="badge {% if m.cgpa_pass %}badge-success{% else %}badge-danger{% endif %}">
+            CGPA &ge; {{ '%.2f'|format(opp.min_cgpa) }} ({{ 'PASS' if m.cgpa_pass else 'FAIL' }})
+          </span>
+          <span class="badge {% if m.exp_pass %}badge-success{% else %}badge-danger{% endif %}">
+            Exp &ge; {{ '%.1f'|format(opp.required_exp) }} yrs ({{ 'PASS' if m.exp_pass else 'FAIL' }})
+          </span>
+          <span class="badge {% if m.skills_pass %}badge-success{% else %}badge-warning{% endif %}">
+            Skills {{ m.matched_skills|length }}/{{ opp.required_skills|length }} ({{ '%.0f'|format(m.skill_match_pct) }}%)
+          </span>
+        </div>
+
+        <!-- Required Skills -->
+        <div style="margin-bottom:0.55rem;">
+          <span style="font-size:0.78rem;font-weight:700;color:#475569;">Required Skills:</span>
+          <div class="skill-tags">
+            {% for sk in opp.required_skills %}
+              <span class="skill-chip">{{ sk }}</span>
+            {% endfor %}
+          </div>
+        </div>
+
+        <!-- Missing High-Impact Skills directly below match score -->
+        {% if m.missing_skills %}
+          <div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:6px;padding:0.55rem 0.7rem;margin:0.65rem 0;">
+            <div style="font-size:0.78rem;font-weight:700;color:#9a3412;">Missing High-Impact Skills (Skill Gap):</div>
+            <div class="skill-tags">
+              {% for miss in m.missing_skills %}
+                <span class="skill-chip missing">+ Learn {{ miss }}</span>
+              {% endfor %}
+            </div>
+          </div>
+        {% else %}
+          <div style="font-size:0.8rem;color:#15803d;font-weight:600;margin:0.55rem 0;">
+            &#10003; Full skill match &mdash; zero skill gaps!
+          </div>
+        {% endif %}
+
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:0.85rem;padding-top:0.75rem;border-top:1px solid #e2e8f0;">
+          <span style="font-size:0.8rem;color:#64748b;">Deadline: <strong>{{ opp.deadline }}</strong></span>
+          {% if item.applied_status %}
+            <button type="button" class="btn btn-outline btn-sm" disabled>
+              Applied ({{ item.applied_status.replace('_', ' ') }})
+            </button>
+          {% else %}
+            <button type="button" class="btn btn-primary btn-sm" data-apply-btn data-opportunity-id="{{ opp.opportunity_id }}">
+              One-Click Apply
+            </button>
+          {% endif %}
+        </div>
+      </article>
+    {% endfor %}
+  </div>
+{% else %}
+  <div class="card">
+    <p style="margin:0;color:#64748b;">No open opportunities match your current filter criteria.</p>
+  </div>
+{% endif %}
+{% endblock %}

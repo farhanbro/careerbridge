@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Sign In | CareerBridge BRAC{% endblock %}
+{% block body_class %}auth-body{% endblock %}
+{% block main_class %}{% endblock %}
+
+{% block content %}
+<div class="auth-container">
+  <section class="auth-card">
+    <div style="display:flex;align-items:center;gap:0.75rem;margin-bottom:1rem;">
+      <span class="brand-mark">CB</span>
+      <div>
+        <h1 style="margin:0;font-size:1.45rem;color:#0b2d5c;">CareerBridge BRAC</h1>
+        <p style="margin:0;color:#475569;font-size:0.86rem;">BRAC University Recruitment &amp; Matching Portal</p>
+      </div>
+    </div>
+
+    {% if error %}
+      <div class="alert alert-danger">{{ error }}</div>
+    {% endif %}
+
+    <form id="login-form" action="/auth/login" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="next_url" value="{{ next_url }}">
+
+      <div class="form-group">
+        <label class="form-label" for="email">Email Address</label>
+        <input class="form-control" id="email" name="email" type="email" value="{{ email_value }}" placeholder="you@g.bracu.ac.bd" required>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="password">Password</label>
+        <input class="form-control" id="password" name="password" type="password" placeholder="Enter your password" required>
+      </div>
+
+      <button type="submit" class="btn btn-primary" style="width:100%;">Sign In</button>
+    </form>
+
+    <p style="margin-top:1.1rem;font-size:0.88rem;color:#475569;text-align:center;">
+      New to CareerBridge BRAC? <a href="/auth/register"><strong>Create an account</strong></a>
+    </p>
+  </section>
+
+  <aside class="auth-card">
+    <h2 style="margin:0 0 0.35rem;font-size:1.15rem;color:#0b2d5c;">One-Click Demo Logins</h2>
+    <p style="margin:0 0 0.85rem;font-size:0.84rem;color:#475569;">
+      Explore every role instantly. All seeded demo accounts use password <code>Password123!</code>.
+    </p>
+
+    <div class="demo-grid">
+      <button type="button" class="demo-btn" data-demo-email="admin@bracu.ac.bd" data-demo-password="Password123!">
+        <span><strong>Admin</strong> &mdash; OCSAR System Admin</span>
+        <span class="badge badge-info">ADMIN</span>
+      </button>
+
+      <button type="button" class="demo-btn" data-demo-email="talent@bracbank.com" data-demo-password="Password123!">
+        <span><strong>Verified Company</strong> &mdash; BRAC Bank PLC</span>
+        <span class="badge badge-success">COMPANY</span>
+      </button>
+
+      <button type="button" class="demo-btn" data-demo-email="araf.rahman@g.bracu.ac.bd" data-demo-password="Password123!">
+        <span><strong>Student 1</strong> &mdash; Araf Rahman (CSE, 3.82)</span>
+        <span class="badge badge-neutral">STUDENT</span>
+      </button>
+
+      <button type="button" class="demo-btn" data-demo-email="tasnim.hossain@g.bracu.ac.bd" data-demo-password="Password123!">
+        <span><strong>Student 2</strong> &mdash; Tasnim Hossain (CSE, 3.58)</span>
+        <span class="badge badge-neutral">STUDENT</span>
+      </button>
+
+      <button type="button" class="demo-btn" data-demo-email="farhan.kabir@g.bracu.ac.bd" data-demo-password="Password123!">
+        <span><strong>Student 3</strong> &mdash; Farhan Kabir (BBA, 3.35)</span>
+        <span class="badge badge-neutral">STUDENT</span>
+      </button>
+    </div>
+
+    <div class="alert alert-info" style="margin-top:1rem;margin-bottom:0;font-size:0.82rem;">
+      <strong>Pending Company Demo:</strong> Sign in manually with <code>hr@apexnext.io</code> / <code>Password123!</code> to inspect unverified company restrictions before Admin approval.
+    </div>
+  </aside>
+</div>
+{% endblock %}

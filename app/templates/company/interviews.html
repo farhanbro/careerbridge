@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block title %}Interview Scheduler | CareerBridge BRAC{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Interview Scheduling &amp; Conflict Prevention</h1>
+    <p class="page-subtitle">Automatic double-booking protection checks both company and student calendars before saving.</p>
+  </div>
+  <a href="/company/applicants" class="btn btn-outline">Back to Applicants</a>
+</div>
+
+<div class="grid-2">
+  <section class="card">
+    <div class="card-header">
+      <h2 class="card-title">Schedule / Update Interview</h2>
+      <span class="badge badge-info">Conflict Check Active</span>
+    </div>
+
+    {% if shortlisted_apps %}
+      <form data-interview-form action="/company/interviews/schedule" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div data-schedule-error class="alert alert-danger hidden"></div>
+
+        <div class="form-group">
+          <label class="form-label">Shortlisted Candidate &amp; Role</label>
+          <select class="form-control" name="application_id" required>
+            {% for app in shortlisted_apps %}
+              <option value="{{ app.application_id }}">
+                {{ app.student.full_name }} ({{ app.student.brac_id }}) &mdash; {{ app.opportunity.title }}
+                {% if app.interview %}[Scheduled: {{ app.interview.interview_date }} {{ app.interview.time_slot }}]{% endif %}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label">Interview Date</label>
+            <input class="form-control" name="interview_date" type="date" min="{{ today_iso }}" required>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Time Slot</label>
+            <select class="form-control" name="time_slot" required>
+              {% for slot in time_slots %}
+                <option value="{{ slot }}">{{ slot }}</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Format</label>
+            <select class="form-control" name="format" required>
+              {% for fmt in formats %}
+                <option value="{{ fmt }}">{{ fmt.replace('_', ' ') }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Meeting Link or BRAC Campus Room</label>
+          <input class="form-control" name="location_or_link" placeholder="e.g., BRACU Room UB40502 or https://meet.google.com/..." required>
+        </div>
+
+        <button type="submit" class="btn btn-primary" style="width:100%;">Check Conflicts &amp; Save Interview</button>
+      </form>
+    {% else %}
+      <p style="color:#64748b;">
+        No shortlisted candidates available right now. Move an applicant to <strong>SHORTLISTED</strong> on the <a href="/company/applicants">Applicants page</a> first.
+      </p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <h2 class="card-title">Scheduled Interviews ({{ interviews|length }})</h2>
+    </div>
+    {% if interviews %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Candidate</th>
+              <th>Date &amp; Slot</th>
+              <th>Format / Venue</th>
+              <th>Confirmation</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for iv in interviews %}
+              <tr>
+                <td>
+                  <strong>{{ iv.application.student.full_name }}</strong><br>
+                  <span style="font-size:0.78rem;color:#64748b;">{{ iv.application.opportunity.title }}</span>
+                </td>
+                <td>
+                  <strong>{{ iv.interview_date }}</strong><br>
+                  <span style="font-size:0.8rem;color:#475569;">{{ iv.time_slot }}</span>
+                </td>
+                <td>
+                  <span class="badge badge-neutral">{{ iv.format.value.replace('_', ' ') }}</span><br>
+                  <span style="font-size:0.8rem;color:#334155;">{{ iv.location_or_link }}</span>
+                </td>
+                <td>
+                  <span class="badge {% if iv.confirmation_status.value == 'CONFIRMED' %}badge-success{% elif iv.confirmation_status.value == 'RESCHEDULE_REQUESTED' %}badge-warning{% else %}badge-info{% endif %}">
+                    {{ iv.confirmation_status.value.replace('_', ' ') }}
+                  </span>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p style="color:#64748b;">No interviews scheduled yet.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

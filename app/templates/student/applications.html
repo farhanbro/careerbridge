@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}My Applications | CareerBridge BRAC{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">My Applications &amp; Eligibility Reviews</h1>
+    <p class="page-subtitle">Track stage progress, automated probability breakdowns, and interview status.</p>
+  </div>
+  <a href="/student/opportunities" class="btn btn-primary">Explore More Roles</a>
+</div>
+
+{% if items %}
+  <div style="display:grid;gap:1rem;">
+    {% for item in items %}
+      {% set app = item.application %}
+      {% set m = item.match %}
+      {% set rev = app.eligibility_review %}
+      <section class="card">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;">
+          <div>
+            <h2 style="margin:0;font-size:1.15rem;color:#0b2d5c;">{{ app.opportunity.title }}</h2>
+            <p style="margin:0.2rem 0 0;font-size:0.86rem;color:#475569;">
+              {{ app.opportunity.company.company_name }} &bull; Applied {{ app.applied_at.strftime('%Y-%m-%d %H:%M') }}
+            </p>
+          </div>
+          <span class="badge {% if app.status.value == 'ACCEPTED' %}badge-success{% elif app.status.value == 'REJECTED' %}badge-danger{% elif app.status.value in ['SHORTLISTED', 'INTERVIEW_SCHEDULED'] %}badge-info{% else %}badge-warning{% endif %}">
+            {{ app.status.value.replace('_', ' ') }}
+          </span>
+        </div>
+
+        {% if rev %}
+          <div class="grid-4" style="margin:1rem 0 0.65rem;">
+            <div style="background:#f8fafc;padding:0.65rem 0.8rem;border-radius:8px;border:1px solid #e2e8f0;">
+              <div style="font-size:0.74rem;color:#64748b;font-weight:700;">SHORTLIST PROBABILITY</div>
+              <div style="font-size:1.35rem;font-weight:800;color:#0b2d5c;">{{ '%.1f'|format(rev.probability_score) }}%</div>
+            </div>
+            <div style="background:#f8fafc;padding:0.65rem 0.8rem;border-radius:8px;border:1px solid #e2e8f0;">
+              <div style="font-size:0.74rem;color:#64748b;font-weight:700;">SKILL MATCH (40%)</div>
+              <div style="font-size:1.2rem;font-weight:700;color:#1d4ed8;">{{ '%.1f'|format(rev.skill_match_pct) }}%</div>
+            </div>
+            <div style="background:#f8fafc;padding:0.65rem 0.8rem;border-radius:8px;border:1px solid #e2e8f0;">
+              <div style="font-size:0.74rem;color:#64748b;font-weight:700;">CGPA SCORE (35%)</div>
+              <div style="font-size:1.2rem;font-weight:700;color:#0b2d5c;">{{ '%.1f'|format(rev.cgpa_score) }}%</div>
+            </div>
+            <div style="background:#f8fafc;padding:0.65rem 0.8rem;border-radius:8px;border:1px solid #e2e8f0;">
+              <div style="font-size:0.74rem;color:#64748b;font-weight:700;">EXPERIENCE SCORE (25%)</div>
+              <div style="font-size:1.2rem;font-weight:700;color:#0b2d5c;">{{ '%.1f'|format(rev.exp_score) }}%</div>
+            </div>
+          </div>
+          <p style="font-size:0.84rem;color:#334155;margin:0.4rem 0;">
+            <strong>Automated Evaluation:</strong> {{ rev.remarks }}
+          </p>
+        {% endif %}
+
+        {% if m.missing_skills %}
+          <div style="margin-top:0.5rem;">
+            <span style="font-size:0.78rem;font-weight:700;color:#9a3412;">Missing Skills:</span>
+            {% for miss in m.missing_skills %}
+              <span class="skill-chip missing">{{ miss }}</span>
+            {% endfor %}
+          </div>
+        {% endif %}
+
+        {% if app.interview %}
+          <div class="alert alert-info" style="margin-top:0.85rem;margin-bottom:0;">
+            <strong>Interview Scheduled:</strong>
+            {{ app.interview.interview_date }} at {{ app.interview.time_slot }}
+            ({{ app.interview.format.value.replace('_', ' ') }} &mdash; {{ app.interview.location_or_link }})
+            &bull; Confirmation: <strong>{{ app.interview.confirmation_status.value.replace('_', ' ') }}</strong>
+            <a href="/student/interviews" style="margin-left:0.5rem;">Respond &rarr;</a>
+          </div>
+        {% endif %}
+      </section>
+    {% endfor %}
+  </div>
+{% else %}
+  <div class="card">
+    <p style="margin:0;color:#64748b;">No applications submitted yet. Visit <a href="/student/opportunities">Opportunities</a> to apply.</p>
+  </div>
+{% endif %}
+{% endblock %}
