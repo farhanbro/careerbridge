@@ -78,7 +78,7 @@ def notify_matching_students_for_opportunity(
         """
         SELECT
             s.student_id, s.brac_id, s.full_name, s.department,
-            s.cgpa, s.experience_years, s.skills, u.email
+            s.cgpa, s.experience_years, s.skills, u.email, u.email_notifications
         FROM student s
         INNER JOIN `user` u ON u.user_id = s.student_id
         WHERE u.role = %s AND u.status = %s
@@ -108,6 +108,7 @@ def notify_matching_students_for_opportunity(
                 title=title,
                 message=message,
                 recipient_email=st["email"],
+                send_email=bool(st["email_notifications"]),
             )
             notified += 1
     return notified

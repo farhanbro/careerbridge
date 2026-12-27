@@ -12,7 +12,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from app.config import get_settings
 from app.database import Record, get_db
 from app.dependencies import AuthRedirectException, get_current_user_optional, role_home_url
-from app.routers import admin, api, auth, chat, company, student
+from app.routers import admin, api, auth, chat, company, settings as settings_router, student
 
 logging.basicConfig(
     level=logging.INFO,
@@ -45,6 +45,7 @@ app.include_router(company.router)
 app.include_router(admin.router)
 app.include_router(api.router)
 app.include_router(chat.router)
+app.include_router(settings_router.router)
 
 
 @app.exception_handler(AuthRedirectException)

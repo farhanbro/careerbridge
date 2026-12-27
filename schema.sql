@@ -7,7 +7,9 @@ CREATE TABLE IF NOT EXISTS `user` (
     password_hash VARCHAR(255) NOT NULL,
     role ENUM('STUDENT', 'COMPANY', 'ADMIN') NOT NULL,
     status ENUM('ACTIVE', 'PENDING', 'SUSPENDED') NOT NULL DEFAULT 'ACTIVE',
+    email_notifications TINYINT(1) NOT NULL DEFAULT 1,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_user_email (email),
     INDEX idx_user_role_status (role, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

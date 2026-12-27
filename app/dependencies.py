@@ -42,7 +42,8 @@ def get_current_user_optional(
         db,
         """
         SELECT
-            u.user_id, u.email, u.password_hash, u.role, u.status, u.created_at,
+            u.user_id, u.email, u.password_hash, u.role, u.status,
+            u.email_notifications, u.created_at, u.updated_at,
             s.student_id, s.brac_id, s.full_name AS student_full_name, s.department,
             s.cgpa, s.experience_years, s.skills, s.phone, s.bio,
             c.company_id, c.company_name, c.industry, c.website,
@@ -69,7 +70,9 @@ def get_current_user_optional(
         password_hash=row["password_hash"],
         role=UserRole(row["role"]),
         status=UserStatus(row["status"]),
+        email_notifications=bool(row["email_notifications"]),
         created_at=row["created_at"],
+        updated_at=row["updated_at"],
         student=None,
         company=None,
         admin=None,
