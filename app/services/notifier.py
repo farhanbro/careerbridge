@@ -1,22 +1,14 @@
-"""In-app notification persistence and optional SMTP email delivery."""
+"""In-app notification persistence (direct SQL) and optional SMTP email delivery."""
 
 from email.message import EmailMessage
 import logging
 import smtplib
 
-from sqlalchemy.orm import Session, joinedload
+from pymysql.connections import Connection
 
 from app.config import get_settings
-from app.models import (
-    Application,
-    Interview,
-    Notification,
-    Opportunity,
-    Student,
-    User,
-    UserRole,
-    UserStatus,
-)
+from app.database import Record, execute_sql, fetch_all, parse_json_list
+from app.enums import UserRole, UserStatus, utc_now
 from app.services.matching_engine import evaluate_match
 
 logger = logging.getLogger("careerbridge.notifier")
@@ -54,134 +46,148 @@ def send_email_notification(recipient_email: str, subject: str, body: str) -> bo
 
 
 def create_notification(
-    db: Session,
+    db: Connection,
     user_id: int,
     title: str,
     message: str,
     recipient_email: str | None = None,
     send_email: bool = True,
-) -> Notification:
-    """Persist an in-app Notification row and optionally dispatch an email."""
-    notif = Notification(
-        user_id=user_id,
-        title=title[:180],
-        message=message,
-        is_read=False,
+) -> int:
+    """Persist an in-app notification row via INSERT SQL and optionally dispatch an email."""
+    notif_id = execute_sql(
+        db,
+        """
+        INSERT INTO notification (user_id, title, message, is_read, created_at)
+        VALUES (%s, %s, %s, 0, %s)
+        """,
+        (user_id, title[:180], message, utc_now()),
     )
-    db.add(notif)
-    db.flush()
-
     if send_email and recipient_email:
         send_email_notification(recipient_email, title, message)
-    return notif
+    return notif_id
 
 
-def notify_matching_students_for_opportunity(db: Session, opportunity: Opportunity) -> int:
+def notify_matching_students_for_opportunity(
+    db: Connection,
+    opportunity: Record | dict,
+    company_name: str,
+) -> int:
     """Notify active students whose profile matches a newly opened opportunity."""
-    students = (
-        db.query(Student)
-        .join(User, Student.student_id == User.user_id)
-        .options(joinedload(Student.user))
-        .filter(User.role == UserRole.STUDENT, User.status == UserStatus.ACTIVE)
-        .all()
+    students = fetch_all(
+        db,
+        """
+        SELECT
+            s.student_id, s.brac_id, s.full_name, s.department,
+            s.cgpa, s.experience_years, s.skills, u.email
+        FROM student s
+        INNER JOIN `user` u ON u.user_id = s.student_id
+        WHERE u.role = %s AND u.status = %s
+        """,
+        (UserRole.STUDENT.value, UserStatus.ACTIVE.value),
     )
-    company_name = opportunity.company.company_name if opportunity.company else "A partner company"
+
+    opp_type_label = str(
+        opportunity["type"].value
+        if hasattr(opportunity["type"], "value")
+        else opportunity["type"]
+    ).replace("_", " ")
+
     notified = 0
-    for student in students:
-        evaluation = evaluate_match(student, opportunity)
+    for st in students:
+        st["skills"] = parse_json_list(st["skills"])
+        evaluation = evaluate_match(st, opportunity)
         if evaluation["is_eligible"] or evaluation["probability_score"] >= 65.0:
-            title = f"New Matching Role: {opportunity.title}"
+            title = f"New Matching Role: {opportunity['title']}"
             message = (
-                f"{company_name} posted '{opportunity.title}' ({opportunity.type.value.replace('_', ' ')}). "
+                f"{company_name} posted '{opportunity['title']}' ({opp_type_label}). "
                 f"Your estimated match score is {evaluation['probability_score']:.1f}%."
             )
             create_notification(
                 db=db,
-                user_id=student.student_id,
+                user_id=st["student_id"],
                 title=title,
                 message=message,
-                recipient_email=student.user.email if student.user else None,
+                recipient_email=st["email"],
             )
             notified += 1
     return notified
 
 
 def notify_application_status_change(
-    db: Session,
-    application: Application,
+    db: Connection,
+    student_id: int,
+    student_email: str | None,
+    company_name: str,
+    opportunity_title: str,
     old_status: str,
     new_status: str,
-) -> Notification | None:
+) -> int:
     """Notify student when a recruiter updates their application stage."""
-    if not application.student or not application.opportunity:
-        return None
-    company_name = (
-        application.opportunity.company.company_name
-        if application.opportunity.company
-        else "Recruiter"
-    )
-    title = f"Application Update: {application.opportunity.title}"
+    title = f"Application Update: {opportunity_title}"
     message = (
-        f"Your application at {company_name} for '{application.opportunity.title}' "
+        f"Your application at {company_name} for '{opportunity_title}' "
         f"moved from {old_status.replace('_', ' ')} to {new_status.replace('_', ' ')}."
     )
-    email = application.student.user.email if application.student.user else None
     return create_notification(
         db=db,
-        user_id=application.student_id,
+        user_id=student_id,
         title=title,
         message=message,
-        recipient_email=email,
+        recipient_email=student_email,
     )
 
 
 def notify_interview_scheduled(
-    db: Session,
-    interview: Interview,
+    db: Connection,
+    student_id: int,
+    student_email: str | None,
+    company_name: str,
+    opportunity_title: str,
+    interview_date: str,
+    time_slot: str,
+    interview_format: str,
+    location_or_link: str,
     is_update: bool = False,
-) -> Notification | None:
+) -> int:
     """Notify student when an interview slot is scheduled or updated."""
-    app = interview.application
-    if not app or not app.student or not app.opportunity:
-        return None
-    company_name = app.opportunity.company.company_name if app.opportunity.company else "Recruiter"
     action_word = "updated" if is_update else "scheduled"
-    title = f"Interview {action_word.title()}: {app.opportunity.title}"
+    title = f"Interview {action_word.title()}: {opportunity_title}"
     message = (
-        f"{company_name} has {action_word} an {interview.format.value.replace('_', ' ')} interview "
-        f"on {interview.interview_date.isoformat()} at {interview.time_slot} "
-        f"({interview.location_or_link}). Please confirm or request a reschedule."
+        f"{company_name} has {action_word} an {interview_format.replace('_', ' ')} interview "
+        f"on {interview_date} at {time_slot} ({location_or_link}). "
+        "Please confirm or request a reschedule."
     )
-    email = app.student.user.email if app.student.user else None
     return create_notification(
         db=db,
-        user_id=app.student_id,
+        user_id=student_id,
         title=title,
         message=message,
-        recipient_email=email,
+        recipient_email=student_email,
     )
 
 
-def notify_interview_confirmation(db: Session, interview: Interview) -> Notification | None:
+def notify_interview_confirmation(
+    db: Connection,
+    company_id: int,
+    company_email: str | None,
+    student_name: str,
+    brac_id: str,
+    opportunity_title: str,
+    interview_date: str,
+    time_slot: str,
+    confirmation_status: str,
+) -> int:
     """Notify recruiter when a student confirms or requests reschedule for an interview."""
-    app = interview.application
-    if not app or not app.student or not app.opportunity:
-        return None
-    company = app.opportunity.company
-    if not company:
-        return None
-    status_label = interview.confirmation_status.value.replace("_", " ").title()
-    title = f"Interview {status_label}: {app.student.full_name}"
+    status_label = confirmation_status.replace("_", " ").title()
+    title = f"Interview {status_label}: {student_name}"
     message = (
-        f"{app.student.full_name} ({app.student.brac_id}) marked the interview for "
-        f"'{app.opportunity.title}' on {interview.interview_date.isoformat()} ({interview.time_slot}) "
-        f"as {status_label}."
+        f"{student_name} ({brac_id}) marked the interview for "
+        f"'{opportunity_title}' on {interview_date} ({time_slot}) as {status_label}."
     )
-    email = company.user.email if company.user else None
     return create_notification(
         db=db,
-        user_id=company.company_id,
+        user_id=company_id,
         title=title,
         message=message,
-        recipient_email=email,
+        recipient_email=company_email,
     )

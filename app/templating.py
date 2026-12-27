@@ -1,4 +1,4 @@
-"""Shared Jinja2 template engine and context injection helpers."""
+"""Shared Jinja2 template engine and context injection helpers (direct SQL)."""
 
 from pathlib import Path
 from typing import Any
@@ -6,9 +6,9 @@ from typing import Any
 from fastapi import Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy.orm import Session
+from pymysql.connections import Connection
 
-from app.models import Notification, User
+from app.database import Record, fetch_one
 from app.security import get_or_create_csrf_token, pop_flashes
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
@@ -19,8 +19,8 @@ def render_template(
     request: Request,
     template_name: str,
     context: dict[str, Any] | None = None,
-    current_user: User | None = None,
-    db: Session | None = None,
+    current_user: Record | None = None,
+    db: Connection | None = None,
     status_code: int = 200,
 ) -> HTMLResponse:
     """Render a Jinja2 template with common auth, CSRF, flash, and notification context."""
@@ -29,14 +29,12 @@ def render_template(
 
     unread_count = 0
     if current_user is not None and db is not None:
-        unread_count = (
-            db.query(Notification)
-            .filter(
-                Notification.user_id == current_user.user_id,
-                Notification.is_read.is_(False),
-            )
-            .count()
+        row = fetch_one(
+            db,
+            "SELECT COUNT(*) AS cnt FROM notification WHERE user_id = %s AND is_read = 0",
+            (current_user["user_id"],),
         )
+        unread_count = int(row["cnt"]) if row else 0
 
     payload: dict[str, Any] = {
         "request": request,

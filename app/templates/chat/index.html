@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Messages | CareerBridge BRAC{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Messages</h1>
+    <p class="page-subtitle">Direct chat between Students, Verified Companies, and OCSAR Admins.</p>
+  </div>
+</div>
+
+<div class="chat-layout">
+  <!-- Left Column: User List -->
+  <aside class="card chat-sidebar">
+    <div class="card-header" style="margin-bottom:0.5rem;">
+      <h2 class="card-title">Users</h2>
+    </div>
+    <div class="chat-user-list">
+      {% for u in users %}
+        <a href="/chat?user_id={{ u.user_id }}"
+           class="chat-user-item {% if selected_user and selected_user.user_id == u.user_id %}active{% endif %}">
+          <div>
+            <div class="chat-user-name">{{ u.display_name }}</div>
+            <span class="badge {% if u.role == 'COMPANY' %}badge-success{% elif u.role == 'ADMIN' %}badge-info{% else %}badge-neutral{% endif %}">
+              {{ u.role }}
+            </span>
+          </div>
+          {% if u.unread_count > 0 %}
+            <span class="notif-badge">{{ u.unread_count }}</span>
+          {% endif %}
+        </a>
+      {% else %}
+        <p style="color:#64748b;font-size:0.86rem;">No other users available.</p>
+      {% endfor %}
+    </div>
+  </aside>
+
+  <!-- Right Column: Active Conversation -->
+  <section class="card chat-main">
+    {% if selected_user %}
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">{{ selected_user.display_name }}</h2>
+          <span style="font-size:0.8rem;color:#64748b;">{{ selected_user.role }}</span>
+        </div>
+      </div>
+
+      <div id="chat-messages"
+           class="chat-messages"
+           data-my-id="{{ current_user.user_id }}"
+           data-other-id="{{ selected_user.user_id }}">
+        {% if messages %}
+          {% for m in messages %}
+            <div class="chat-bubble {% if m.sender_id == current_user.user_id %}sent{% else %}received{% endif %}">
+              <div class="chat-bubble-body">{{ m.body }}</div>
+              <div class="chat-bubble-time">{{ m.sent_at }}</div>
+            </div>
+          {% endfor %}
+        {% else %}
+          <p class="chat-empty">No messages yet. Say hello to start the conversation!</p>
+        {% endif %}
+      </div>
+
+      <form id="chat-form" class="chat-form">
+        <input type="hidden" name="receiver_id" value="{{ selected_user.user_id }}">
+        <input id="chat-input"
+               class="form-control"
+               type="text"
+               name="body"
+               placeholder="Write a message..."
+               autocomplete="off"
+               required>
+        <button type="submit" class="btn btn-primary">Send</button>
+      </form>
+    {% else %}
+      <p style="color:#64748b;">Select a user on the left to start chatting.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

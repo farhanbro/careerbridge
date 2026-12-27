@@ -525,6 +525,85 @@
     });
   }
 
+  /* 9. Simple User-to-User Chat (send via fetch, poll every 4s, auto-scroll) */
+  function initChat() {
+    const box = document.getElementById("chat-messages");
+    const form = document.getElementById("chat-form");
+    const input = document.getElementById("chat-input");
+    if (!box || !form || !input) return;
+
+    const myId = Number(box.getAttribute("data-my-id"));
+    const otherId = Number(box.getAttribute("data-other-id"));
+
+    function scrollToBottom() {
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function renderMessages(messages) {
+      box.innerHTML = "";
+      if (!messages || messages.length === 0) {
+        box.innerHTML = '<p class="chat-empty">No messages yet. Say hello to start the conversation!</p>';
+        return;
+      }
+      messages.forEach((m) => {
+        const bubble = document.createElement("div");
+        bubble.className = "chat-bubble " + (m.sender_id === myId ? "sent" : "received");
+
+        const bodyEl = document.createElement("div");
+        bodyEl.className = "chat-bubble-body";
+        bodyEl.textContent = m.body;
+
+        const timeEl = document.createElement("div");
+        timeEl.className = "chat-bubble-time";
+        timeEl.textContent = m.sent_at;
+
+        bubble.appendChild(bodyEl);
+        bubble.appendChild(timeEl);
+        box.appendChild(bubble);
+      });
+      scrollToBottom();
+    }
+
+    async function refreshMessages() {
+      try {
+        const res = await fetch(`/chat/messages/${otherId}`, {
+          headers: { Accept: "application/json" },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.ok) renderMessages(data.messages);
+      } catch (err) {
+        // ignore transient polling errors
+      }
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = input.value.trim();
+      if (!body) return;
+
+      const res = await fetch("/chat/send", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": getCsrfToken(),
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ receiver_id: otherId, body }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast(data.error || "Could not send message.", "error");
+        return;
+      }
+      input.value = "";
+      await refreshMessages();
+    });
+
+    scrollToBottom();
+    setInterval(refreshMessages, 4000);
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     initSkillTagInputs();
     initNotifications();
@@ -534,5 +613,6 @@
     initLiveSearch();
     initAuthForms();
     initModals();
+    initChat();
   });
 })();

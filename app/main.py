@@ -10,10 +10,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import get_settings
-from app.database import get_db
+from app.database import Record, get_db
 from app.dependencies import AuthRedirectException, get_current_user_optional, role_home_url
-from app.models import User
-from app.routers import admin, api, auth, company, student
+from app.routers import admin, api, auth, chat, company, student
 
 logging.basicConfig(
     level=logging.INFO,
@@ -45,6 +44,7 @@ app.include_router(student.router)
 app.include_router(company.router)
 app.include_router(admin.router)
 app.include_router(api.router)
+app.include_router(chat.router)
 
 
 @app.exception_handler(AuthRedirectException)
@@ -78,7 +78,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
 @app.get("/")
 async def home(
     request: Request,
-    current_user: User | None = Depends(get_current_user_optional),
+    current_user: Record | None = Depends(get_current_user_optional),
     db=Depends(get_db),
 ):
     """Redirect authenticated users to their role dashboard, else show login."""

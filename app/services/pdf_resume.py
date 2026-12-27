@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from fpdf import FPDF
 
-from app.models import Student
+from app.database import Record, parse_json_list
 
 
 def _safe_text(value: object) -> str:
@@ -53,7 +53,7 @@ def _section_heading(pdf: BracResumePDF, title: str) -> None:
     pdf.ln(3)
 
 
-def generate_student_resume_pdf(student: Student) -> bytes:
+def generate_student_resume_pdf(student: Record) -> bytes:
     """Render a clean standardized BRAC CV PDF and return raw bytes."""
     pdf = BracResumePDF(orientation="P", unit="mm", format="A4")
     pdf.set_margins(15, 14, 15)
@@ -129,7 +129,7 @@ def generate_student_resume_pdf(student: Student) -> bytes:
 
     # Technical & Core Skills
     _section_heading(pdf, "Technical & Professional Skills")
-    skills = [str(s).strip() for s in (student.skills or []) if str(s).strip()]
+    skills = [s.strip() for s in parse_json_list(student.get("skills")) if s.strip()]
     pdf.set_font("Helvetica", "", 10)
     pdf.set_text_color(30, 41, 59)
     if skills:

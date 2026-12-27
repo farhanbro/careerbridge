@@ -1,4 +1,4 @@
-"""FastAPI authentication dependencies and @require_role RBAC decorator."""
+"""FastAPI authentication dependencies and @require_role RBAC decorator (direct SQL)."""
 
 from functools import wraps
 import inspect
@@ -6,10 +6,10 @@ from typing import Any, Callable
 from urllib.parse import quote
 
 from fastapi import Depends, HTTPException, Request, status
-from sqlalchemy.orm import Session, joinedload
+from pymysql.connections import Connection
 
-from app.database import get_db
-from app.models import User, UserRole, UserStatus
+from app.database import Record, fetch_one, get_db, parse_json_list
+from app.enums import UserRole, UserStatus
 
 
 class AuthRedirectException(Exception):
@@ -31,33 +31,83 @@ def _prefers_json(request: Request) -> bool:
 
 def get_current_user_optional(
     request: Request,
-    db: Session = Depends(get_db),
-) -> User | None:
-    """Load the logged-in User from signed session cookie, or return None."""
+    db: Connection = Depends(get_db),
+) -> Record | None:
+    """Load the logged-in User and role subclass via SQL JOIN, or return None."""
     user_id = request.session.get("user_id")
     if not user_id:
         return None
-    user = (
-        db.query(User)
-        .options(
-            joinedload(User.student),
-            joinedload(User.company),
-            joinedload(User.admin),
-        )
-        .filter(User.user_id == int(user_id))
-        .first()
+
+    row = fetch_one(
+        db,
+        """
+        SELECT
+            u.user_id, u.email, u.password_hash, u.role, u.status, u.created_at,
+            s.student_id, s.brac_id, s.full_name AS student_full_name, s.department,
+            s.cgpa, s.experience_years, s.skills, s.phone, s.bio,
+            c.company_id, c.company_name, c.industry, c.website,
+            c.description AS company_description, c.is_verified,
+            a.admin_id, a.full_name AS admin_full_name, a.admin_level
+        FROM `user` u
+        LEFT JOIN student s ON s.student_id = u.user_id
+        LEFT JOIN company c ON c.company_id = u.user_id
+        LEFT JOIN admin a ON a.admin_id = u.user_id
+        WHERE u.user_id = %s
+        LIMIT 1
+        """,
+        (int(user_id),),
     )
-    if user is None or user.status == UserStatus.SUSPENDED:
+
+    if row is None or row["status"] == UserStatus.SUSPENDED.value:
         request.session.pop("user_id", None)
         request.session.pop("role", None)
         return None
+
+    user = Record(
+        user_id=row["user_id"],
+        email=row["email"],
+        password_hash=row["password_hash"],
+        role=UserRole(row["role"]),
+        status=UserStatus(row["status"]),
+        created_at=row["created_at"],
+        student=None,
+        company=None,
+        admin=None,
+    )
+    if row["student_id"] is not None:
+        user.student = Record(
+            student_id=row["student_id"],
+            brac_id=row["brac_id"],
+            full_name=row["student_full_name"],
+            department=row["department"],
+            cgpa=row["cgpa"],
+            experience_years=row["experience_years"],
+            skills=parse_json_list(row["skills"]),
+            phone=row["phone"],
+            bio=row["bio"],
+        )
+    if row["company_id"] is not None:
+        user.company = Record(
+            company_id=row["company_id"],
+            company_name=row["company_name"],
+            industry=row["industry"],
+            website=row["website"],
+            description=row["company_description"],
+            is_verified=bool(row["is_verified"]),
+        )
+    if row["admin_id"] is not None:
+        user.admin = Record(
+            admin_id=row["admin_id"],
+            full_name=row["admin_full_name"],
+            admin_level=row["admin_level"],
+        )
     return user
 
 
 def get_current_user(
     request: Request,
-    user: User | None = Depends(get_current_user_optional),
-) -> User:
+    user: Record | None = Depends(get_current_user_optional),
+) -> Record:
     """Require an active authenticated user, redirecting HTML requests to /auth/login."""
     if user is None:
         if _prefers_json(request):
@@ -83,12 +133,7 @@ def role_home_url(role: UserRole | str) -> str:
 
 
 def require_role(*allowed_roles: str) -> Callable:
-    """Decorator RBAC guard enforcing that current_user has one of allowed_roles.
-
-    Can be applied directly above FastAPI route handlers that include
-    ``request: Request`` and ``current_user: User = Depends(get_current_user)``
-    (or ``user: User = Depends(get_current_user)``).
-    """
+    """Decorator RBAC guard enforcing that current_user has one of allowed_roles."""
     normalized_roles = {
         r.value if isinstance(r, UserRole) else str(r).upper() for r in allowed_roles
     }

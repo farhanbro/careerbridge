@@ -1,33 +1,41 @@
-"""Database initializer and demo data seeder for CareerBridge BRAC."""
+"""Database initializer and demo data seeder for CareerBridge BRAC (pure PyMySQL, no ORM)."""
 
 import argparse
 from datetime import date, timedelta
 from decimal import Decimal
+import json
+from pathlib import Path
 import re
 
-from sqlalchemy import create_engine, text
-
 from app.config import get_settings
-from app.database import Base, SessionLocal, engine
-from app.models import (
-    Admin,
-    Application,
+from app.database import Record, execute_sql, fetch_one, get_db_connection
+from app.enums import (
     ApplicationStatus,
-    Company,
     ConfirmationStatus,
-    Interview,
     InterviewFormat,
-    Notification,
-    Opportunity,
     OpportunityStatus,
     OpportunityType,
-    Student,
-    User,
     UserRole,
     UserStatus,
+    utc_now,
 )
 from app.security import hash_password
 from app.services.matching_engine import upsert_eligibility_review
+
+SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
+
+DROP_TABLES_SQL = [
+    "DROP TABLE IF EXISTS message",
+    "DROP TABLE IF EXISTS notification",
+    "DROP TABLE IF EXISTS interview",
+    "DROP TABLE IF EXISTS eligibility_review",
+    "DROP TABLE IF EXISTS application",
+    "DROP TABLE IF EXISTS opportunity",
+    "DROP TABLE IF EXISTS admin",
+    "DROP TABLE IF EXISTS company",
+    "DROP TABLE IF EXISTS student",
+    "DROP TABLE IF EXISTS `user`",
+]
 
 
 def ensure_database_exists() -> None:
@@ -36,87 +44,108 @@ def ensure_database_exists() -> None:
     if not re.fullmatch(r"[A-Za-z0-9_]+", settings.DB_NAME):
         raise ValueError(f"Unsafe database name: {settings.DB_NAME}")
 
-    server_engine = create_engine(settings.server_url, future=True)
-    with server_engine.connect() as conn:
-        conn.execute(
-            text(
+    conn = get_db_connection(use_db=False)
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
                 f"CREATE DATABASE IF NOT EXISTS `{settings.DB_NAME}` "
                 "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
             )
-        )
         conn.commit()
-    server_engine.dispose()
+    finally:
+        conn.close()
+
+
+def apply_schema(conn, reset: bool = False) -> None:
+    """Execute DDL statements from schema.sql directly via PyMySQL."""
+    sql_text = SCHEMA_PATH.read_text(encoding="utf-8")
+    # Strip single-line SQL comments before splitting statements
+    lines = [line for line in sql_text.splitlines() if not line.lstrip().startswith("--")]
+    statements = [stmt.strip() for stmt in "\n".join(lines).split(";") if stmt.strip()]
+
+    with conn.cursor() as cursor:
+        if reset:
+            for drop_stmt in DROP_TABLES_SQL:
+                cursor.execute(drop_stmt)
+        for stmt in statements:
+            cursor.execute(stmt)
+    conn.commit()
 
 
 def seed_demo_data(reset: bool = False) -> None:
-    """Create tables and seed 1 Admin, 2 Companies, 3 Students, and 4 Opportunities."""
+    """Create tables from schema.sql and seed 1 Admin, 2 Companies, 3 Students, and 4 Opportunities."""
     ensure_database_exists()
 
-    if reset:
-        Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-
-    db = SessionLocal()
+    conn = get_db_connection(use_db=True)
     try:
-        if db.query(User).filter(User.email == "admin@bracu.ac.bd").first():
+        apply_schema(conn, reset=reset)
+
+        existing = fetch_one(
+            conn,
+            "SELECT user_id FROM `user` WHERE email = %s LIMIT 1",
+            ("admin@bracu.ac.bd",),
+        )
+        if existing is not None:
             print("Database already initialized and seeded. Use --reset to recreate demo data.")
             return
 
+        now = utc_now()
         demo_pw_hash = hash_password("Password123!")
 
         # 1. Admin (1)
-        admin_user = User(
-            email="admin@bracu.ac.bd",
-            password_hash=demo_pw_hash,
-            role=UserRole.ADMIN,
-            status=UserStatus.ACTIVE,
+        admin_user_id = execute_sql(
+            conn,
+            "INSERT INTO `user` (email, password_hash, role, status, created_at) VALUES (%s, %s, %s, %s, %s)",
+            ("admin@bracu.ac.bd", demo_pw_hash, UserRole.ADMIN.value, UserStatus.ACTIVE.value, now),
         )
-        db.add(admin_user)
-        db.flush()
-        db.add(
-            Admin(
-                admin_id=admin_user.user_id,
-                full_name="Dr. Tariq Hasan (OCSAR)",
-                admin_level="SYSTEM_ADMIN",
-            )
+        execute_sql(
+            conn,
+            "INSERT INTO admin (admin_id, full_name, admin_level) VALUES (%s, %s, %s)",
+            (admin_user_id, "Dr. Tariq Hasan (OCSAR)", "SYSTEM_ADMIN"),
         )
 
         # 2. Companies (1 Verified, 1 Pending)
-        verified_user = User(
-            email="talent@bracbank.com",
-            password_hash=demo_pw_hash,
-            role=UserRole.COMPANY,
-            status=UserStatus.ACTIVE,
+        verified_company_id = execute_sql(
+            conn,
+            "INSERT INTO `user` (email, password_hash, role, status, created_at) VALUES (%s, %s, %s, %s, %s)",
+            ("talent@bracbank.com", demo_pw_hash, UserRole.COMPANY.value, UserStatus.ACTIVE.value, now),
         )
-        db.add(verified_user)
-        db.flush()
-        verified_company = Company(
-            company_id=verified_user.user_id,
-            company_name="BRAC Bank PLC",
-            industry="Banking & FinTech",
-            website="https://www.bracbank.com",
-            description="Technology & Digital Banking division hiring BRAC University graduates and interns.",
-            is_verified=True,
+        execute_sql(
+            conn,
+            """
+            INSERT INTO company (company_id, company_name, industry, website, description, is_verified)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (
+                verified_company_id,
+                "BRAC Bank PLC",
+                "Banking & FinTech",
+                "https://www.bracbank.com",
+                "Technology & Digital Banking division hiring BRAC University graduates and interns.",
+                1,
+            ),
         )
-        db.add(verified_company)
 
-        pending_user = User(
-            email="hr@apexnext.io",
-            password_hash=demo_pw_hash,
-            role=UserRole.COMPANY,
-            status=UserStatus.PENDING,
+        pending_company_id = execute_sql(
+            conn,
+            "INSERT INTO `user` (email, password_hash, role, status, created_at) VALUES (%s, %s, %s, %s, %s)",
+            ("hr@apexnext.io", demo_pw_hash, UserRole.COMPANY.value, UserStatus.PENDING.value, now),
         )
-        db.add(pending_user)
-        db.flush()
-        pending_company = Company(
-            company_id=pending_user.user_id,
-            company_name="ApexNext Technologies",
-            industry="Cloud & AI Software",
-            website="https://apexnext.io",
-            description="Emerging cloud engineering studio awaiting OCSAR verification.",
-            is_verified=False,
+        execute_sql(
+            conn,
+            """
+            INSERT INTO company (company_id, company_name, industry, website, description, is_verified)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (
+                pending_company_id,
+                "ApexNext Technologies",
+                "Cloud & AI Software",
+                "https://apexnext.io",
+                "Emerging cloud engineering studio awaiting OCSAR verification.",
+                0,
+            ),
         )
-        db.add(pending_company)
 
         # 3. Students (3)
         student_specs = [
@@ -155,157 +184,225 @@ def seed_demo_data(reset: bool = False) -> None:
             },
         ]
 
-        students: list[Student] = []
+        students: list[Record] = []
         for spec in student_specs:
-            u = User(
-                email=spec["email"],
-                password_hash=demo_pw_hash,
-                role=UserRole.STUDENT,
-                status=UserStatus.ACTIVE,
+            student_user_id = execute_sql(
+                conn,
+                "INSERT INTO `user` (email, password_hash, role, status, created_at) VALUES (%s, %s, %s, %s, %s)",
+                (spec["email"], demo_pw_hash, UserRole.STUDENT.value, UserStatus.ACTIVE.value, now),
             )
-            db.add(u)
-            db.flush()
-            st = Student(
-                student_id=u.user_id,
-                brac_id=spec["brac_id"],
-                full_name=spec["full_name"],
-                department=spec["department"],
-                cgpa=spec["cgpa"],
-                experience_years=spec["experience_years"],
-                skills=spec["skills"],
-                phone=spec["phone"],
-                bio=spec["bio"],
+            execute_sql(
+                conn,
+                """
+                INSERT INTO student
+                    (student_id, brac_id, full_name, department, cgpa, experience_years, skills, phone, bio)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    student_user_id,
+                    spec["brac_id"],
+                    spec["full_name"],
+                    spec["department"],
+                    spec["cgpa"],
+                    spec["experience_years"],
+                    json.dumps(spec["skills"]),
+                    spec["phone"],
+                    spec["bio"],
+                ),
             )
-            st.user = u
-            db.add(st)
-            students.append(st)
-
-        db.flush()
+            students.append(
+                Record(
+                    student_id=student_user_id,
+                    brac_id=spec["brac_id"],
+                    full_name=spec["full_name"],
+                    department=spec["department"],
+                    cgpa=spec["cgpa"],
+                    experience_years=spec["experience_years"],
+                    skills=spec["skills"],
+                )
+            )
 
         # 4. Opportunities (4)
         today = date.today()
         opp_specs = [
             {
                 "title": "Software Engineering Intern (Backend)",
-                "type": OpportunityType.INTERNSHIP,
+                "type": OpportunityType.INTERNSHIP.value,
                 "description": "Build microservices and internal banking APIs with FastAPI, MySQL, and Docker alongside senior engineers.",
                 "min_cgpa": Decimal("3.20"),
                 "required_exp": Decimal("0.5"),
                 "required_skills": ["Python", "FastAPI", "SQL", "Docker", "Git"],
                 "deadline": today + timedelta(days=25),
-                "status": OpportunityStatus.OPEN,
+                "status": OpportunityStatus.OPEN.value,
             },
             {
                 "title": "Junior Full-Stack Developer",
-                "type": OpportunityType.FULL_TIME,
+                "type": OpportunityType.FULL_TIME.value,
                 "description": "Develop digital banking customer portals using Python APIs, modern JavaScript, and relational databases.",
                 "min_cgpa": Decimal("3.30"),
                 "required_exp": Decimal("1.0"),
                 "required_skills": ["Python", "JavaScript", "React", "SQL", "REST API"],
                 "deadline": today + timedelta(days=35),
-                "status": OpportunityStatus.OPEN,
+                "status": OpportunityStatus.OPEN.value,
             },
             {
                 "title": "FinTech Business & Data Analyst",
-                "type": OpportunityType.FULL_TIME,
+                "type": OpportunityType.FULL_TIME.value,
                 "description": "Analyze transaction funnels, build executive Power BI dashboards, and support product strategy.",
                 "min_cgpa": Decimal("3.00"),
                 "required_exp": Decimal("0.5"),
                 "required_skills": ["SQL", "Excel", "Power BI", "Python"],
                 "deadline": today + timedelta(days=20),
-                "status": OpportunityStatus.OPEN,
+                "status": OpportunityStatus.OPEN.value,
             },
             {
                 "title": "Campus Tech Research Assistant",
-                "type": OpportunityType.PART_TIME,
+                "type": OpportunityType.PART_TIME.value,
                 "description": "Assist digital innovation lab with automated testing, data pipelines, and technical documentation.",
                 "min_cgpa": Decimal("3.50"),
                 "required_exp": Decimal("0.0"),
                 "required_skills": ["Python", "Git", "SQL"],
                 "deadline": today + timedelta(days=18),
-                "status": OpportunityStatus.OPEN,
+                "status": OpportunityStatus.OPEN.value,
             },
         ]
 
-        opportunities: list[Opportunity] = []
+        opportunities: list[Record] = []
         for spec in opp_specs:
-            opp = Opportunity(
-                company_id=verified_company.company_id,
-                title=spec["title"],
-                type=spec["type"],
-                description=spec["description"],
-                min_cgpa=spec["min_cgpa"],
-                required_exp=spec["required_exp"],
-                required_skills=spec["required_skills"],
-                deadline=spec["deadline"],
-                status=spec["status"],
-            )
-            opp.company = verified_company
-            db.add(opp)
-            opportunities.append(opp)
-
-        db.flush()
-
-        # Seed sample applications, reviews, interview, and notifications
-        app1 = Application(
-            student_id=students[0].student_id,
-            opportunity_id=opportunities[0].opportunity_id,
-            status=ApplicationStatus.INTERVIEW_SCHEDULED,
-        )
-        db.add(app1)
-        db.flush()
-        app1.student = students[0]
-        app1.opportunity = opportunities[0]
-        upsert_eligibility_review(db, app1)
-
-        db.add(
-            Interview(
-                application_id=app1.application_id,
-                interview_date=today + timedelta(days=4),
-                time_slot="10:00 AM - 10:30 AM",
-                format=InterviewFormat.ON_CAMPUS,
-                location_or_link="BRACU Merul Badda Campus - UB40502",
-                confirmation_status=ConfirmationStatus.PENDING,
-            )
-        )
-
-        app2 = Application(
-            student_id=students[2].student_id,
-            opportunity_id=opportunities[2].opportunity_id,
-            status=ApplicationStatus.ACCEPTED,
-        )
-        db.add(app2)
-        db.flush()
-        app2.student = students[2]
-        app2.opportunity = opportunities[2]
-        upsert_eligibility_review(db, app2)
-
-        db.add_all(
-            [
-                Notification(
-                    user_id=students[0].student_id,
-                    title="Interview Scheduled: Software Engineering Intern (Backend)",
-                    message="BRAC Bank PLC scheduled an ON CAMPUS interview at BRACU Merul Badda Campus - UB40502.",
-                    is_read=False,
+            opp_id = execute_sql(
+                conn,
+                """
+                INSERT INTO opportunity
+                    (company_id, title, type, description, min_cgpa, required_exp,
+                     required_skills, deadline, status, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    verified_company_id,
+                    spec["title"],
+                    spec["type"],
+                    spec["description"],
+                    spec["min_cgpa"],
+                    spec["required_exp"],
+                    json.dumps(spec["required_skills"]),
+                    spec["deadline"],
+                    spec["status"],
+                    now,
                 ),
-                Notification(
-                    user_id=admin_user.user_id,
-                    title="Pending Company Verification",
-                    message="ApexNext Technologies registered and is awaiting Admin verification.",
-                    is_read=False,
-                ),
-            ]
+            )
+            opportunities.append(
+                Record(
+                    opportunity_id=opp_id,
+                    title=spec["title"],
+                    min_cgpa=spec["min_cgpa"],
+                    required_exp=spec["required_exp"],
+                    required_skills=spec["required_skills"],
+                )
+            )
+
+        # Sample applications, weak-entity eligibility reviews, interview, and notifications
+        app1_id = execute_sql(
+            conn,
+            "INSERT INTO application (student_id, opportunity_id, status, applied_at) VALUES (%s, %s, %s, %s)",
+            (
+                students[0]["student_id"],
+                opportunities[0]["opportunity_id"],
+                ApplicationStatus.INTERVIEW_SCHEDULED.value,
+                now,
+            ),
+        )
+        upsert_eligibility_review(conn, app1_id, students[0], opportunities[0])
+
+        execute_sql(
+            conn,
+            """
+            INSERT INTO interview
+                (application_id, interview_date, time_slot, format, location_or_link, confirmation_status)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (
+                app1_id,
+                today + timedelta(days=4),
+                "10:00 AM - 10:30 AM",
+                InterviewFormat.ON_CAMPUS.value,
+                "BRACU Merul Badda Campus - UB40502",
+                ConfirmationStatus.PENDING.value,
+            ),
         )
 
-        db.commit()
-        print("CareerBridge BRAC database created and seeded successfully!")
+        app2_id = execute_sql(
+            conn,
+            "INSERT INTO application (student_id, opportunity_id, status, applied_at) VALUES (%s, %s, %s, %s)",
+            (
+                students[2]["student_id"],
+                opportunities[2]["opportunity_id"],
+                ApplicationStatus.ACCEPTED.value,
+                now,
+            ),
+        )
+        upsert_eligibility_review(conn, app2_id, students[2], opportunities[2])
+
+        execute_sql(
+            conn,
+            "INSERT INTO notification (user_id, title, message, is_read, created_at) VALUES (%s, %s, %s, 0, %s)",
+            (
+                students[0]["student_id"],
+                "Interview Scheduled: Software Engineering Intern (Backend)",
+                "BRAC Bank PLC scheduled an ON CAMPUS interview at BRACU Merul Badda Campus - UB40502.",
+                now,
+            ),
+        )
+        execute_sql(
+            conn,
+            "INSERT INTO notification (user_id, title, message, is_read, created_at) VALUES (%s, %s, %s, 0, %s)",
+            (
+                admin_user_id,
+                "Pending Company Verification",
+                "ApexNext Technologies registered and is awaiting Admin verification.",
+                now,
+            ),
+        )
+
+        # Sample chat messages between Student (Araf Rahman) and Verified Company (BRAC Bank PLC)
+        sample_messages = [
+            (
+                verified_company_id,
+                students[0]["student_id"],
+                "Hi Araf! Your backend profile looks great. Feel free to ask anything before your interview.",
+                1,
+            ),
+            (
+                students[0]["student_id"],
+                verified_company_id,
+                "Thank you! Should I bring a printed copy of my BRAC University CV to Room UB40502?",
+                1,
+            ),
+            (
+                verified_company_id,
+                students[0]["student_id"],
+                "Yes, please bring one copy and arrive 10 minutes early. See you soon!",
+                0,
+            ),
+        ]
+        for sender_id, receiver_id, body_text, is_read_flag in sample_messages:
+            execute_sql(
+                conn,
+                "INSERT INTO message (sender_id, receiver_id, body, is_read) VALUES (%s, %s, %s, %s)",
+                (sender_id, receiver_id, body_text, is_read_flag),
+            )
+
+        conn.commit()
+        print("CareerBridge BRAC database created from schema.sql and seeded via direct SQL!")
         print("Demo password for all accounts: Password123!")
         print(" - Admin: admin@bracu.ac.bd")
         print(" - Verified Company: talent@bracbank.com")
         print(" - Pending Company: hr@apexnext.io")
         print(" - Students: araf.rahman@g.bracu.ac.bd, tasnim.hossain@g.bracu.ac.bd, farhan.kabir@g.bracu.ac.bd")
+    except Exception:
+        conn.rollback()
+        raise
     finally:
-        db.close()
+        conn.close()
 
 
 if __name__ == "__main__":

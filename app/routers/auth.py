@@ -1,14 +1,16 @@
-"""Authentication routes: login, role-based registration, demo login, and logout."""
+"""Authentication routes using direct parameterized SQL with PyMySQL."""
 
 from decimal import Decimal, InvalidOperation
+import json
+
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, ValidationError
-from sqlalchemy.orm import Session
+from pymysql.connections import Connection
 
-from app.database import get_db
+from app.database import Record, execute_sql, fetch_one, get_db
 from app.dependencies import get_current_user_optional, role_home_url
-from app.models import Admin, Company, Student, User, UserRole, UserStatus
+from app.enums import UserRole, UserStatus, utc_now
 from app.security import hash_password, set_flash, verify_csrf_token, verify_password
 from app.services.matching_engine import parse_skills_input
 from app.templating import render_template
@@ -33,8 +35,8 @@ def _safe_next_url(next_url: str | None, fallback: str) -> str:
 async def login_page(
     request: Request,
     next: str | None = None,
-    current_user: User | None = Depends(get_current_user_optional),
-    db: Session = Depends(get_db),
+    current_user: Record | None = Depends(get_current_user_optional),
+    db: Connection = Depends(get_db),
 ):
     if current_user is not None:
         return RedirectResponse(url=role_home_url(current_user.role), status_code=303)
@@ -53,13 +55,17 @@ async def login_submit(
     password: str = Form(...),
     csrf_token: str = Form(...),
     next_url: str = Form(""),
-    db: Session = Depends(get_db),
+    db: Connection = Depends(get_db),
 ):
     verify_csrf_token(request, csrf_token)
     clean_email = email.strip().lower()
 
-    user = db.query(User).filter(User.email == clean_email).first()
-    if user is None or not verify_password(password, user.password_hash):
+    user = fetch_one(
+        db,
+        "SELECT user_id, email, password_hash, role, status FROM `user` WHERE email = %s LIMIT 1",
+        (clean_email,),
+    )
+    if user is None or not verify_password(password, user["password_hash"]):
         return render_template(
             request,
             "auth/login.html",
@@ -72,7 +78,7 @@ async def login_submit(
             status_code=400,
         )
 
-    if user.status == UserStatus.SUSPENDED:
+    if user["status"] == UserStatus.SUSPENDED.value:
         return render_template(
             request,
             "auth/login.html",
@@ -85,19 +91,19 @@ async def login_submit(
             status_code=403,
         )
 
-    request.session["user_id"] = user.user_id
-    request.session["role"] = user.role.value
-    set_flash(request, f"Welcome back to CareerBridge BRAC!", "success")
+    request.session["user_id"] = user["user_id"]
+    request.session["role"] = user["role"]
+    set_flash(request, "Welcome back to CareerBridge BRAC!", "success")
 
-    target = _safe_next_url(next_url, role_home_url(user.role))
+    target = _safe_next_url(next_url, role_home_url(user["role"]))
     return RedirectResponse(url=target, status_code=303)
 
 
 @router.get("/register")
 async def register_page(
     request: Request,
-    current_user: User | None = Depends(get_current_user_optional),
-    db: Session = Depends(get_db),
+    current_user: Record | None = Depends(get_current_user_optional),
+    db: Connection = Depends(get_db),
 ):
     if current_user is not None:
         return RedirectResponse(url=role_home_url(current_user.role), status_code=303)
@@ -134,7 +140,7 @@ async def register_submit(
     # Admin fields
     admin_full_name: str = Form(""),
     admin_level: str = Form("MODERATOR"),
-    db: Session = Depends(get_db),
+    db: Connection = Depends(get_db),
 ):
     verify_csrf_token(request, csrf_token)
     clean_email = email.strip().lower()
@@ -180,17 +186,28 @@ async def register_submit(
     if password != confirm_password:
         return fail("Passwords do not match.")
 
-    if db.query(User).filter(User.email == str(validated.email)).first():
+    existing_user = fetch_one(
+        db,
+        "SELECT user_id FROM `user` WHERE email = %s LIMIT 1",
+        (str(validated.email),),
+    )
+    if existing_user is not None:
         return fail("An account with this email already exists.")
 
     selected_role = validated.role
     user_status = UserStatus.PENDING if selected_role == UserRole.COMPANY else UserStatus.ACTIVE
 
-    # Role-specific validation prior to insert
+    cgpa_dec = Decimal("0.00")
+    exp_dec = Decimal("0.0")
     if selected_role == UserRole.STUDENT:
         if not form_data["brac_id"] or not form_data["student_full_name"] or not form_data["department"]:
             return fail("BRAC ID, Full Name, and Department are required for student accounts.")
-        if db.query(Student).filter(Student.brac_id == form_data["brac_id"]).first():
+        existing_student = fetch_one(
+            db,
+            "SELECT student_id FROM student WHERE brac_id = %s LIMIT 1",
+            (form_data["brac_id"],),
+        )
+        if existing_student is not None:
             return fail("This BRAC ID is already registered.")
         try:
             cgpa_dec = Decimal(form_data["cgpa"] or "0.00")
@@ -210,50 +227,80 @@ async def register_submit(
         if not form_data["admin_full_name"]:
             return fail("Full Name is required for admin accounts.")
 
-    user = User(
-        email=str(validated.email),
-        password_hash=hash_password(password),
-        role=selected_role,
-        status=user_status,
-    )
-    db.add(user)
-    db.flush()
-
-    if selected_role == UserRole.STUDENT:
-        student = Student(
-            student_id=user.user_id,
-            brac_id=form_data["brac_id"],
-            full_name=form_data["student_full_name"],
-            department=form_data["department"],
-            cgpa=cgpa_dec,
-            experience_years=exp_dec,
-            skills=parse_skills_input(form_data["skills"]),
-            phone=form_data["phone"] or None,
-            bio=form_data["bio"] or None,
+    try:
+        user_id = execute_sql(
+            db,
+            """
+            INSERT INTO `user` (email, password_hash, role, status, created_at)
+            VALUES (%s, %s, %s, %s, %s)
+            """,
+            (
+                str(validated.email),
+                hash_password(password),
+                selected_role.value,
+                user_status.value,
+                utc_now(),
+            ),
         )
-        db.add(student)
-    elif selected_role == UserRole.COMPANY:
-        company = Company(
-            company_id=user.user_id,
-            company_name=form_data["company_name"],
-            industry=form_data["industry"],
-            website=form_data["website"] or None,
-            description=form_data["company_description"] or None,
-            is_verified=False,
-        )
-        db.add(company)
-    elif selected_role == UserRole.ADMIN:
-        admin = Admin(
-            admin_id=user.user_id,
-            full_name=form_data["admin_full_name"],
-            admin_level=form_data["admin_level"] or "MODERATOR",
-        )
-        db.add(admin)
 
-    db.commit()
+        if selected_role == UserRole.STUDENT:
+            skills_json = json.dumps(parse_skills_input(form_data["skills"]))
+            execute_sql(
+                db,
+                """
+                INSERT INTO student
+                    (student_id, brac_id, full_name, department, cgpa, experience_years, skills, phone, bio)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    user_id,
+                    form_data["brac_id"],
+                    form_data["student_full_name"],
+                    form_data["department"],
+                    cgpa_dec,
+                    exp_dec,
+                    skills_json,
+                    form_data["phone"] or None,
+                    form_data["bio"] or None,
+                ),
+            )
+        elif selected_role == UserRole.COMPANY:
+            execute_sql(
+                db,
+                """
+                INSERT INTO company
+                    (company_id, company_name, industry, website, description, is_verified)
+                VALUES (%s, %s, %s, %s, %s, 0)
+                """,
+                (
+                    user_id,
+                    form_data["company_name"],
+                    form_data["industry"],
+                    form_data["website"] or None,
+                    form_data["company_description"] or None,
+                ),
+            )
+        elif selected_role == UserRole.ADMIN:
+            execute_sql(
+                db,
+                """
+                INSERT INTO admin (admin_id, full_name, admin_level)
+                VALUES (%s, %s, %s)
+                """,
+                (
+                    user_id,
+                    form_data["admin_full_name"],
+                    form_data["admin_level"] or "MODERATOR",
+                ),
+            )
 
-    request.session["user_id"] = user.user_id
-    request.session["role"] = user.role.value
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    request.session["user_id"] = user_id
+    request.session["role"] = selected_role.value
     if selected_role == UserRole.COMPANY:
         set_flash(
             request,
@@ -263,7 +310,7 @@ async def register_submit(
     else:
         set_flash(request, "Account registered successfully! Welcome to CareerBridge BRAC.", "success")
 
-    return RedirectResponse(url=role_home_url(user.role), status_code=303)
+    return RedirectResponse(url=role_home_url(selected_role), status_code=303)
 
 
 @router.post("/logout")

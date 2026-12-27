@@ -34,6 +34,7 @@
         {% elif current_user.role.value == 'ADMIN' %}
           <a href="/admin/dashboard" class="nav-link {% if request.url.path == '/admin/dashboard' %}active{% endif %}">Admin Console</a>
         {% endif %}
+        <a href="/chat" class="nav-link {% if request.url.path.startswith('/chat') %}active{% endif %}">Messages</a>
       </nav>
 
       <div class="nav-actions">

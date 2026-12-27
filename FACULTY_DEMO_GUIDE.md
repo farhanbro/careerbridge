@@ -1,6 +1,6 @@
-# CareerBridge BRAC — Faculty Presentation & Viva Study Guide
+# CareerBridge BRAC — Faculty Presentation & Viva Study Guide (Pure SQL / No ORM)
 
-Keep this guide open during your presentation. Every file path, route, function name, line range, table name, and seeded credential below is verified directly against the `careerbridge-brac-py/` codebase.
+Keep this guide open during your presentation. Every file path, route, function name, SQL table, and seeded credential below matches the refactored **direct PyMySQL raw SQL** codebase in `careerbridge-brac-py/` (zero ORM, zero `sqlalchemy` imports).
 
 ---
 
@@ -10,20 +10,21 @@ Keep this guide open during your presentation. Every file path, route, function 
 
 ```text
 careerbridge-brac-py/
+├── schema.sql                      # Pure MySQL DDL schema (all 9 tables, PK/FK ON DELETE CASCADE, UNIQUE, ENUM, CHECK, indexes)
+├── setup_db.py                     # Executes schema.sql via PyMySQL & seeds demo data with parameterized INSERT SQL
 ├── run.py                          # Uvicorn dev server launcher (http://127.0.0.1:8000)
-├── setup_db.py                     # MySQL DB creator (ensure_database_exists) & demo seeder (seed_demo_data)
-├── requirements.txt                # Python 3.11+ dependencies (FastAPI, SQLAlchemy, PyMySQL, Passlib, FPDF2)
+├── requirements.txt                # Python 3.11+ dependencies (FastAPI, PyMySQL, Passlib, FPDF2 — no sqlalchemy)
 ├── .env / .env.example             # DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, SECRET_KEY, SMTP_*
 └── app/
     ├── __init__.py
-    ├── main.py                     # FastAPI app instance, SessionMiddleware, StaticFiles mount, exception handlers, router registration
-    ├── config.py                   # Pydantic BaseSettings (Settings.database_url, server_url, smtp_configured)
-    ├── database.py                 # SQLAlchemy engine, SessionLocal, DeclarativeBase (Base), get_db() dependency
-    ├── models.py                   # 9 MySQL InnoDB ORM models (EER Inheritance + Weak Entity + constraints)
+    ├── main.py                     # FastAPI app instance, SessionMiddleware, StaticFiles mount, exception handlers, routers
+    ├── config.py                   # Pydantic BaseSettings (DB_* & SMTP_* settings)
+    ├── database.py                 # Direct PyMySQL DictCursor helpers: get_db_connection(), get_db(), fetch_one(), fetch_all(), execute_sql()
+    ├── enums.py                    # Pure Python Enums (UserRole, UserStatus, OpportunityType, ApplicationStatus, etc.)
     ├── security.py                 # Bcrypt hashing (hash_password, verify_password), CSRF tokens, flash messages
-    ├── dependencies.py             # Session auth (get_current_user_optional, get_current_user) & @require_role RBAC decorator
-    ├── templating.py               # Jinja2Templates setup + render_template() injecting csrf_token, flashes, unread_count
-    ├── routers/                    # Backend route controllers (HTTP + JSON)
+    ├── dependencies.py             # SQL JOIN user loader (get_current_user_optional, get_current_user) & @require_role RBAC
+    ├── templating.py               # Jinja2Templates + render_template() injecting csrf_token, flashes, unread SQL count
+    ├── routers/                    # Backend route controllers executing parameterized %s SQL queries
     │   ├── auth.py                 # /auth/login, /auth/register, /auth/logout
     │   ├── student.py              # /student/dashboard, /opportunities, /apply, /applications, /interviews, /resume, /resume/pdf
     │   ├── company.py              # /company/dashboard, /opportunities (CRUD), /applicants, /interviews/schedule
@@ -31,7 +32,7 @@ careerbridge-brac-py/
     │   └── api.py                  # /api/health, /api/notifications, /api/notifications/read
     ├── services/                   # Business logic & external integrations
     │   ├── matching_engine.py      # evaluate_match(), upsert_eligibility_review(), recalculate_student_reviews()
-    │   ├── notifier.py             # create_notification(), send_email_notification() via smtplib, event triggers
+    │   ├── notifier.py             # create_notification() INSERT SQL, send_email_notification() via smtplib, triggers
     │   └── pdf_resume.py           # BracResumePDF & generate_student_resume_pdf() using fpdf2
     ├── templates/                  # Server-rendered HTML5 Jinja2 views
     │   ├── base.html               # Shared navbar, role links, CSRF meta tag, notification bell dropdown, flash alerts
@@ -44,7 +45,7 @@ careerbridge-brac-py/
         └── js/main.js              # Tag skill widget, async fetch() handlers, live search, validation, demo login
 ```
 
-### How a Request Travels (Browser → Database → Back)
+### How a Request Travels (Browser → Raw SQL / MySQL → Back)
 
 ```text
 Browser (Jinja2 HTML Form or Vanilla JS fetch() with X-CSRF-Token)
@@ -55,23 +56,18 @@ Browser (Jinja2 HTML Form or Vanilla JS fetch() with X-CSRF-Token)
    │
    ▼
 2. Router Endpoint + Dependencies (app/routers/*.py + app/dependencies.py)
-   - `get_db()` opens a per-request SQLAlchemy `Session` (app/database.py).
-   - `get_current_user()` loads `User` + joined `student`/`company`/`admin` profile from MySQL.
+   - `get_db()` opens a per-request PyMySQL `Connection` using `RecordDictCursor` (app/database.py).
+   - `get_current_user()` runs a `LEFT JOIN` across `user`, `student`, `company`, and `admin`.
    - `@require_role("STUDENT" | "COMPANY" | "ADMIN")` blocks unauthorized roles with HTTP 403.
    - `verify_csrf_token()` validates form `csrf_token` or `X-CSRF-Token` header via `hmac.compare_digest`.
    │
    ▼
-3. Domain Services (app/services/*.py)
-   - `matching_engine.py` computes CGPA/experience/skill eligibility & weighted probability.
-   - `notifier.py` writes `notification` rows and triggers `smtplib` email (or logs fallback).
-   - `pdf_resume.py` generates binary PDF bytes in memory via `fpdf2`.
+3. Domain Services & Direct Parameterized SQL (app/services/*.py + app/database.py)
+   - Every query uses `fetch_one()`, `fetch_all()`, or `execute_sql()` with `%s` placeholders.
+   - Writes run inside a transaction with explicit `db.commit()` and `db.rollback()` on errors.
    │
    ▼
-4. SQLAlchemy ORM → PyMySQL → MySQL 8+ (`careerbridge_brac` InnoDB tables)
-   - Parameterized prepared statements (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `JOIN`) execute safely and commit.
-   │
-   ▼
-5. Response Back to Browser
+4. Response Back to Browser
    - Either `render_template()` returns server-rendered HTML (`Jinja2Templates`)
    - Or `RedirectResponse(..., status_code=303)` (Post/Redirect/Get pattern)
    - Or `JSONResponse` (for async `fetch()` calls like One-Click Apply, stage changes, notifications)
@@ -82,296 +78,235 @@ Browser (Jinja2 HTML Form or Vanilla JS fetch() with X-CSRF-Token)
 
 ## 2. Feature-by-Feature Code Mapping (All 9 Core Features)
 
-### Feature 1: User Registration, Login, Session & RBAC (`USER`, `STUDENT`, `COMPANY`, `ADMIN`)
+### Feature 1: User Registration, Login, Session & RBAC (`user`, `student`, `company`, `admin`)
 
 - **Frontend File(s) & UI Trigger**:
-  - [app/templates/auth/login.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/auth/login.html): Login form `#login-form` (`POST /auth/login`) and One-Click Demo Login buttons (`[data-demo-email]`, handled in `initAuthForms()` at [app/static/js/main.js](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/static/js/main.js#L438-L449)).
-  - [app/templates/auth/register.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/auth/register.html): Role-switching registration form `#register-form` (`#register-role` toggles `#student-fields`, `#company-fields`, `#admin-fields` + client-side validation in [app/static/js/main.js](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/static/js/main.js#L369-L435)).
+  - [app/templates/auth/login.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/auth/login.html): `#login-form` (`POST /auth/login`) and One-Click Demo Login buttons (`[data-demo-email]` in `initAuthForms()` at [app/static/js/main.js](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/static/js/main.js#L437-L449)).
+  - [app/templates/auth/register.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/auth/register.html): `#register-form` (`#register-role` toggles `#student-fields`, `#company-fields`, `#admin-fields` + client validation in [app/static/js/main.js](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/static/js/main.js#L368-L435)).
   - [app/templates/base.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/base.html#L57-L60): Logout form (`POST /auth/logout`).
 - **Backend File(s) & Exact Function/Route Name**:
-  - `GET /auth/login` → `login_page()` ([app/routers/auth.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/auth.py#L32-L46))
-  - `POST /auth/login` → `login_submit()` ([app/routers/auth.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/auth.py#L49-L93))
-  - `GET /auth/register` → `register_page()` ([app/routers/auth.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/auth.py#L96-L109))
-  - `POST /auth/register` → `register_submit()` with `BaseRegisterSchema` Pydantic validation ([app/routers/auth.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/auth.py#L112-L266))
-  - `POST /auth/logout` → `logout()` ([app/routers/auth.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/auth.py#L269-L277))
-  - Security & RBAC: `hash_password()`, `verify_password()`, `verify_csrf_token()` ([app/security.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/security.py#L11-L41)); `get_current_user_optional()`, `get_current_user()`, `require_role()` ([app/dependencies.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/dependencies.py#L32-L136)); `SessionMiddleware` ([app/main.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/main.py#L31-L38)).
-- **Database Table(s) & Key SQL/ORM Operation**:
-  - Tables: `user` (superclass), `student` (`student_id -> user.user_id ON DELETE CASCADE`), `company` (`company_id -> user.user_id ON DELETE CASCADE`), `admin` (`admin_id -> user.user_id ON DELETE CASCADE`) in [app/models.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/models.py#L72-L190).
-  - Operations: `SELECT` on `user` by unique `email` (`db.query(User).filter(User.email == clean_email).first()`); uniqueness check on `student.brac_id`; `INSERT` into `user` (`db.flush()` to get generated `user_id`), followed by `INSERT` into the matching subclass table (`student`, `company` with `is_verified=False`, or `admin`). On every protected request, `get_current_user_optional` runs a `LEFT OUTER JOIN` (`joinedload`) loading `User` + subclass profile and rejects `SUSPENDED` accounts.
+  - `GET /auth/login` → `login_page()` ([app/routers/auth.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/auth.py#L31-L45))
+  - `POST /auth/login` → `login_submit()` ([app/routers/auth.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/auth.py#L48-L96))
+  - `GET /auth/register` → `register_page()` ([app/routers/auth.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/auth.py#L99-L112))
+  - `POST /auth/register` → `register_submit()` ([app/routers/auth.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/auth.py#L115-L300))
+  - `POST /auth/logout` → `logout()` ([app/routers/auth.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/auth.py#L303-L311))
+  - Security & RBAC: `hash_password()`, `verify_password()`, `verify_csrf_token()` ([app/security.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/security.py#L11-L41)); `get_current_user_optional()`, `get_current_user()`, `require_role()` ([app/dependencies.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/dependencies.py#L32-L169)).
+- **Database Table(s) & Key SQL Operation**:
+  - Tables in [schema.sql](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/schema.sql): `user`, `student` (`FOREIGN KEY (student_id) REFERENCES user(user_id) ON DELETE CASCADE`), `company` (`ON DELETE CASCADE`), `admin` (`ON DELETE CASCADE`).
+  - SQL: `SELECT user_id, email, password_hash, role, status FROM \`user\` WHERE email = %s LIMIT 1`; `INSERT INTO \`user\`` followed by `INSERT INTO student` / `company` (`is_verified = 0`) / `admin` inside a transaction (`db.commit()` / `db.rollback()`). `get_current_user_optional()` executes a 4-table `LEFT JOIN` on every request.
 - **How to Explain It in 2 Sentences**:
-  > "We modeled authentication using EER superclass-subclass inheritance where `user` holds shared credentials, roles, and statuses, while `student`, `company`, and `admin` store role-specific attributes linked by `ON DELETE CASCADE` primary/foreign keys. Passwords are hashed with bcrypt, forms are protected by session-bound CSRF tokens, and every protected route enforces access with our `@require_role(...)` decorator and signed `SessionMiddleware` cookies."
+  > "We modeled authentication in `schema.sql` using EER superclass-subclass inheritance where `user` holds shared login and status fields, while `student`, `company`, and `admin` store role-specific attributes linked by `ON DELETE CASCADE` foreign keys. All auth queries run as parameterized PyMySQL `SELECT` and `INSERT` statements, passwords use bcrypt, and every protected route enforces access with our `@require_role(...)` decorator and signed session cookies."
 
 ---
 
 ### Feature 2: Opportunity Posting & Management (CRUD + Search/Filter)
 
 - **Frontend File(s) & UI Trigger**:
-  - [app/templates/company/opportunities.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/company/opportunities.html):
-    - **Create**: "Post New Opportunity" form (`POST /company/opportunities`) with tag-based `[data-skill-input]` widget ([app/static/js/main.js](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/static/js/main.js#L34-L112)); hidden for unverified companies (`not company.is_verified`).
-    - **Read + Filter**: Filter bar (`GET /company/opportunities` with `q`, `status_filter`, `opp_type`) + instant client-side live search (`data-live-search=".company-opp-row"` in [app/static/js/main.js](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/static/js/main.js#L355-L366)).
-    - **Update**: "Edit" button (`[data-edit-opp]`) opens `#edit-opp-modal` (`POST /company/opportunities/{id}/edit`), plus "Close / Reopen" button (`POST /company/opportunities/{id}/toggle-status`).
-    - **Delete**: "Delete" button (`POST /company/opportunities/{id}/delete`).
-  - [app/templates/student/opportunities.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/student/opportunities.html): Student search & filter bar (`q`, `opp_type`, `eligible_only=1`) + live card filtering (`data-live-search=".opp-card"`).
+  - [app/templates/company/opportunities.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/company/opportunities.html): Create form (`POST /company/opportunities`) with tag-based `[data-skill-input]`; filter bar + live search (`data-live-search=".company-opp-row"`); Edit modal (`[data-edit-opp]` → `POST /company/opportunities/{id}/edit`); Toggle Status (`POST .../toggle-status`); Delete (`POST .../delete`).
+  - [app/templates/student/opportunities.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/student/opportunities.html): Search/type/`eligible_only` filters + live card search.
 - **Backend File(s) & Exact Function/Route Name**:
-  - `GET /company/opportunities` → `opportunities_page()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L134-L176))
-  - `POST /company/opportunities` → `create_opportunity()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L179-L251))
-  - `POST /company/opportunities/{opportunity_id}/edit` → `edit_opportunity()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L254-L318))
-  - `POST /company/opportunities/{opportunity_id}/toggle-status` → `toggle_opportunity_status()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L321-L361))
-  - `POST /company/opportunities/{opportunity_id}/delete` → `delete_opportunity()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L364-L391))
-  - `GET /student/opportunities` → `opportunities_list()` ([app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py#L152-L225))
-- **Database Table(s) & Key SQL/ORM Operation**:
-  - Tables: `opportunity` (`company_id -> company.company_id ON DELETE CASCADE`, JSON `required_skills`), `company`, `application`, `eligibility_review`.
-  - Operations: `INSERT` into `opportunity` (only if `company.is_verified` is True) followed by matching-student notifications; `SELECT` filtered by `company_id`, `status`, `type`; `UPDATE` on `opportunity` automatically re-runs `upsert_eligibility_review()` for existing applicants; `DELETE` cascades to dependent `application` and `eligibility_review` rows. Student browsing joins `opportunity` with `company` filtering `Opportunity.status == 'OPEN'` and `Company.is_verified == True`.
+  - `GET /company/opportunities` → `opportunities_page()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L161-L228))
+  - `POST /company/opportunities` → `create_opportunity()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L231-L316))
+  - `POST /company/opportunities/{opportunity_id}/edit` → `edit_opportunity()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L319-L420))
+  - `POST /company/opportunities/{opportunity_id}/toggle-status` → `toggle_opportunity_status()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L423-L469))
+  - `POST /company/opportunities/{opportunity_id}/delete` → `delete_opportunity()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L472-L505))
+  - `GET /student/opportunities` → `opportunities_list()` ([app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py#L229-L296))
+- **Database Table(s) & Key SQL Operation**:
+  - Tables: `opportunity`, `company`, `application`, `eligibility_review`.
+  - SQL: `INSERT INTO opportunity (...) VALUES (%s, ...)`; `SELECT ... LEFT JOIN application ... GROUP BY o.opportunity_id`; `UPDATE opportunity SET ... WHERE opportunity_id = %s AND company_id = %s` (then `upsert_eligibility_review` for all existing applicants); `DELETE FROM opportunity WHERE opportunity_id = %s AND company_id = %s` (cascading to applications).
 - **How to Explain It in 2 Sentences**:
-  > "Verified recruiters have full Create, Read, Update, and Delete control over job and internship postings, including tag-based required skills, minimum CGPA, experience thresholds, and deadlines. Whenever a recruiter edits an opportunity's criteria, the backend automatically recalculates all existing applicants' eligibility reviews, while students can live-search and filter only verified `OPEN` postings."
+  > "Verified recruiters perform full CRUD on postings through parameterized `INSERT`, `SELECT ... GROUP BY`, `UPDATE`, and `DELETE` queries scoped to `company_id = %s`. Editing an opportunity's CGPA, experience, or skill tags automatically re-runs `upsert_eligibility_review()` for every existing applicant via direct SQL."
 
 ---
 
 ### Feature 3: Application Management & Duplicate Prevention
 
 - **Frontend File(s) & UI Trigger**:
-  - [app/templates/student/opportunities.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/student/opportunities.html#L82-L90) & [app/templates/student/dashboard.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/student/dashboard.html#L88-L96): "One-Click Apply" button (`[data-apply-btn]`, handled asynchronously via `fetch('/student/apply')` in `initApplyButtons()` at [app/static/js/main.js](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/static/js/main.js#L221-L258)). Already-applied roles render a disabled `Applied (...)` button.
-  - [app/templates/student/applications.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/student/applications.html): Student's application list with stage badges and review breakdowns.
-  - [app/templates/company/applicants.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/company/applicants.html#L57-L61): Recruiter stage dropdown (`[data-stage-select]`) triggering `fetch('/company/applicants/{id}/status')` in `initStageSelectors()` ([app/static/js/main.js](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/static/js/main.js#L261-L296)).
+  - [app/templates/student/opportunities.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/student/opportunities.html#L82-L90) & [app/templates/student/dashboard.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/student/dashboard.html#L94-L100): `[data-apply-btn]` triggers `fetch('/student/apply')` in `initApplyButtons()` ([app/static/js/main.js](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/static/js/main.js#L221-L258)).
+  - [app/templates/company/applicants.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/company/applicants.html#L57-L61): `[data-stage-select]` triggers `fetch('/company/applicants/{id}/status')` in `initStageSelectors()` ([app/static/js/main.js](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/static/js/main.js#L261-L296)).
 - **Backend File(s) & Exact Function/Route Name**:
-  - `POST /student/apply` → `apply_opportunity()` ([app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py#L228-L334))
-  - `GET /student/applications` → `applications_list()` ([app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py#L337-L368))
-  - `GET /company/applicants` → `applicants_page()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L394-L470))
-  - `POST /company/applicants/{application_id}/status` → `update_applicant_status()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L473-L537))
-- **Database Table(s) & Key SQL/ORM Operation**:
-  - Table: `application` with `UniqueConstraint("student_id", "opportunity_id", name="uq_student_opportunity")` ([app/models.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/models.py#L231-L276)).
-  - Operations: Before inserting, `apply_opportunity` verifies the opportunity is `OPEN` and the company is verified, checks for an existing `(student_id, opportunity_id)` row, and catches SQLAlchemy `IntegrityError` (HTTP `409 Conflict`) if two requests race. Recruiter stage updates verify ownership via `JOIN opportunity` (`Opportunity.company_id == company.company_id`), `UPDATE application.status`, and notify the student.
+  - `POST /student/apply` → `apply_opportunity()` ([app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py#L299-L413))
+  - `GET /student/applications` → `applications_list()` ([app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py#L416-L435))
+  - `GET /company/applicants` → `applicants_page()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L508-L629))
+  - `POST /company/applicants/{application_id}/status` → `update_applicant_status()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L632-L707))
+- **Database Table(s) & Key SQL Operation**:
+  - Table: `application` with `UNIQUE KEY uq_student_opportunity (student_id, opportunity_id)` ([schema.sql](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/schema.sql#L91)).
+  - SQL: Checks `SELECT application_id FROM application WHERE student_id = %s AND opportunity_id = %s`, runs `INSERT INTO application (...)`, and catches `pymysql.err.IntegrityError` (with `db.rollback()`) returning HTTP `409`. Stage updates run `UPDATE application SET status = %s WHERE application_id = %s` after ownership verification via `INNER JOIN opportunity`.
 - **How to Explain It in 2 Sentences**:
-  > "Students apply with a single async `fetch()` click, while duplicate applications are blocked at three layers: a disabled button in the UI, a pre-insert check in Python, and a MySQL `UNIQUE(student_id, opportunity_id)` constraint. Recruiters can transition candidates across `PENDING`, `SHORTLISTED`, `INTERVIEW_SCHEDULED`, `ACCEPTED`, and `REJECTED` in real time without page reloads."
+  > "Students submit one-click async applications while duplicates are blocked in the UI, via a pre-insert `SELECT` check, and at the MySQL level by `UNIQUE KEY uq_student_opportunity` with `pymysql.err.IntegrityError` rollback handling. Recruiters update candidate stages (`PENDING` to `ACCEPTED`/`REJECTED`) asynchronously via parameterized `UPDATE` queries."
 
 ---
 
 ### Feature 4: Eligibility & Matching Analysis (CGPA, Experience, Skill Overlap)
 
 - **Frontend File(s) & UI Trigger**:
-  - [app/templates/student/opportunities.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/student/opportunities.html#L47-L60) & [app/templates/student/dashboard.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/student/dashboard.html#L65-L76): Color-coded PASS/FAIL criteria badges (`CGPA >= min_cgpa`, `Exp >= required_exp`, `Skills matched/total`).
-  - [app/templates/company/applicants.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/company/applicants.html#L65-L79): Recruiter review panel showing the exact same PASS/FAIL criteria badges and matched vs. missing skills per applicant.
+  - [app/templates/student/opportunities.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/student/opportunities.html#L47-L60) & [app/templates/company/applicants.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/company/applicants.html#L65-L79): PASS/FAIL criteria badges for CGPA, experience, and skill overlap.
 - **Backend File(s) & Exact Function/Route Name**:
-  - `parse_skills_input()` & `evaluate_match(student, opportunity)` ([app/services/matching_engine.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/services/matching_engine.py#L11-L112))
-  - Called by `dashboard()`, `opportunities_list()`, `applications_list()`, `resume_builder()` in [app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py), `applicants_page()` in [app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L442), and `notify_matching_students_for_opportunity()` in [app/services/notifier.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/services/notifier.py#L91).
-- **Database Table(s) & Key SQL/ORM Operation**:
+  - `parse_skills_input()` & `evaluate_match(student, opportunity)` ([app/services/matching_engine.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/services/matching_engine.py#L12-L113)).
+- **Database Table(s) & Key SQL Operation**:
   - Tables: `student` (`cgpa`, `experience_years`, JSON `skills`), `opportunity` (`min_cgpa`, `required_exp`, JSON `required_skills`).
-  - Operations: Queries load `Student` and `Opportunity` objects (`JOIN company` to filter verified open roles), and Python evaluates `student.cgpa >= opportunity.min_cgpa`, `student.experience_years >= opportunity.required_exp`, and case-insensitive set intersection (`student_skills ∩ required_skills`; `skills_pass` requires `>= 50%` overlap when skills are specified).
+  - SQL: `SELECT ... FROM opportunity o INNER JOIN company c ON c.company_id = o.company_id WHERE o.status = 'OPEN' AND c.is_verified = 1`, decoded via `parse_json_list()`.
 - **How to Explain It in 2 Sentences**:
-  > "Our `evaluate_match()` function in `matching_engine.py` compares each student's CGPA, experience years, and case-insensitive skill set against an opportunity's minimum thresholds. It returns structured PASS/FAIL flags and matched/missing skill lists that render directly on both student opportunity cards and the recruiter's applicant review panel."
+  > "After fetching student and verified-open opportunity records via direct SQL `INNER JOIN`s, `evaluate_match()` checks `student.cgpa >= opportunity.min_cgpa`, `student.experience_years >= opportunity.required_exp`, and case-insensitive skill intersection. Both student job cards and recruiter review panels render identical PASS/FAIL badges from this evaluation."
 
 ---
 
-### Feature 5: Review & Weighted Probability Score (`ELIGIBILITY_REVIEW` Weak Entity)
+### Feature 5: Review & Weighted Probability Score (`eligibility_review` Weak Entity)
 
 - **Frontend File(s) & UI Trigger**:
-  - [app/templates/student/applications.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/student/applications.html#L25-L49): Displays the persisted 4-card breakdown (`Shortlist Probability`, `Skill Match (40%)`, `CGPA Score (35%)`, `Experience Score (25%)`) and automated evaluation remarks.
-  - [app/templates/company/applicants.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/company/applicants.html#L76-L93) & [app/templates/admin/dashboard.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/admin/dashboard.html#L179-L216): Sorts applicants by `probability_score` descending and shows remarks.
+  - [app/templates/student/applications.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/student/applications.html#L25-L49): 4-card breakdown (`Shortlist Probability`, `Skill Match 40%`, `CGPA 35%`, `Experience 25%`) + remarks.
+  - [app/templates/company/applicants.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/company/applicants.html#L76-L93): Ranked candidate list sorted by `probability_score DESC`.
 - **Backend File(s) & Exact Function/Route Name**:
-  - `evaluate_match()` ([app/services/matching_engine.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/services/matching_engine.py#L61-L112)):
-    - `skill_match_pct = (len(matched_skills) / len(required_skills)) * 100` (or `100.0` if no skills mandated)
-    - `cgpa_score = min((student_cgpa / 4.0) * 100.0, 100.0)`
-    - `exp_score = min((student_exp / req_exp) * 100.0, 100.0)` (or `100.0` if `req_exp == 0`)
-    - `probability_score = min(0.40 * skill_match_pct + 0.35 * cgpa_score + 0.25 * exp_score, 100.0)`
-  - `upsert_eligibility_review()` ([app/services/matching_engine.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/services/matching_engine.py#L115-L144)) — called inside `apply_opportunity()` ([app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py#L314)) and `edit_opportunity()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L314)).
-  - `recalculate_student_reviews()` ([app/services/matching_engine.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/services/matching_engine.py#L147-L164)) — called inside `update_resume_profile()` ([app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py#L556)).
-- **Database Table(s) & Key SQL/ORM Operation**:
-  - Table: `eligibility_review` (`application_id -> application.application_id UNIQUE ON DELETE CASCADE`) in [app/models.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/models.py#L278-L299).
-  - Operations: `INSERT` or `UPDATE` (`upsert_eligibility_review`) storing `cgpa_score`, `skill_match_pct`, `exp_score`, `probability_score`, `remarks`, and `evaluated_at` whenever a student applies, updates their profile, or a recruiter edits an opportunity.
+  - `evaluate_match()` ([app/services/matching_engine.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/services/matching_engine.py#L62-L68)): `0.40 * skill_match_pct + 0.35 * cgpa_score + 0.25 * exp_score` (capped at `100.0`).
+  - `upsert_eligibility_review()` ([app/services/matching_engine.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/services/matching_engine.py#L116-L194))
+  - `recalculate_student_reviews()` ([app/services/matching_engine.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/services/matching_engine.py#L197-L220))
+- **Database Table(s) & Key SQL Operation**:
+  - Table: `eligibility_review` (`application_id INT NOT NULL UNIQUE`, `FOREIGN KEY (application_id) REFERENCES application(application_id) ON DELETE CASCADE`) in [schema.sql](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/schema.sql#L102-L113).
+  - SQL: `SELECT review_id FROM eligibility_review WHERE application_id = %s` followed by `INSERT INTO eligibility_review (...)` or `UPDATE eligibility_review SET ... WHERE application_id = %s`.
 - **How to Explain It in 2 Sentences**:
-  > "`ELIGIBILITY_REVIEW` is a weak entity uniquely dependent on `APPLICATION` via `ON DELETE CASCADE`, storing each application's computed score snapshot and auto-generated remarks. The probability formula weights Skill Match at 40%, normalized CGPA out of 4.0 at 35%, and Experience ratio at 25%, and it automatically recalculates whenever the student updates their profile or the recruiter updates the job."
+  > "`eligibility_review` is a weak entity keyed 1-to-1 to `application` with `ON DELETE CASCADE`, persisting `cgpa_score`, `skill_match_pct`, `exp_score`, `probability_score`, and remarks via raw `INSERT`/`UPDATE` SQL. Scores are automatically recalculated whenever a student edits their profile or a recruiter edits an opportunity."
 
 ---
 
-### Feature 6: Admin Dashboard & Control Panel (Company Verification, Moderation, Analytics)
+### Feature 6: Admin Dashboard & Control Panel
 
 - **Frontend File(s) & UI Trigger**:
-  - [app/templates/admin/dashboard.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/admin/dashboard.html):
-    - 4 Metric Cards (`Total Students`, `Verified Companies`, `Active Jobs`, `Placement Rate`).
-    - `#companies-panel`: Searchable company queue with `Verify Company` / `Revoke` buttons (`POST /admin/companies/{id}/verify`).
-    - `#users-panel`: Searchable users table with `Suspend` / `Activate` buttons (`POST /admin/users/{id}/status`).
-    - `#opportunities-panel`: Moderation table with `Close` / `Reopen` (`POST /admin/opportunities/{id}/status`) and `Delete` (`POST /admin/opportunities/{id}/delete`).
-    - `#audit-panel`: Searchable audit log of latest 100 applications and probability scores.
+  - [app/templates/admin/dashboard.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/admin/dashboard.html): 4 analytics metric cards + searchable panels for Company Verification (`Verify Company` / `Revoke`), User Moderation (`Suspend` / `Activate`), Opportunity Moderation (`Close` / `Reopen` / `Delete`), and Application Audit Log.
 - **Backend File(s) & Exact Function/Route Name**:
-  - `GET /admin/dashboard` → `dashboard()` ([app/routers/admin.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/admin.py#L26-L109))
-  - `POST /admin/companies/{company_id}/verify` → `verify_company()` ([app/routers/admin.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/admin.py#L112-L162))
-  - `POST /admin/users/{user_id}/status` → `toggle_user_status()` ([app/routers/admin.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/admin.py#L165-L192))
-  - `POST /admin/opportunities/{opportunity_id}/status` → `moderate_opportunity_status()` ([app/routers/admin.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/admin.py#L195-L221))
-  - `POST /admin/opportunities/{opportunity_id}/delete` → `delete_opportunity_admin()` ([app/routers/admin.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/admin.py#L224-L243))
-- **Database Table(s) & Key SQL/ORM Operation**:
+  - `GET /admin/dashboard` → `dashboard()` ([app/routers/admin.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/admin.py#L22-L194))
+  - `POST /admin/companies/{company_id}/verify` → `verify_company()` ([app/routers/admin.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/admin.py#L197-L263))
+  - `POST /admin/users/{user_id}/status` → `toggle_user_status()` ([app/routers/admin.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/admin.py#L266-L304))
+  - `POST /admin/opportunities/{opportunity_id}/status` → `moderate_opportunity_status()` ([app/routers/admin.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/admin.py#L307-L341))
+  - `POST /admin/opportunities/{opportunity_id}/delete` → `delete_opportunity_admin()` ([app/routers/admin.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/admin.py#L344-L374))
+- **Database Table(s) & Key SQL Operation**:
   - Tables: `student`, `company`, `opportunity`, `application`, `user`, `eligibility_review`, `notification`.
-  - Operations: Aggregate `COUNT(*)` queries for metrics (`Placement Rate = accepted_applications / total_applications * 100`); `UPDATE company SET is_verified = ...` and `UPDATE user SET status = 'ACTIVE'` when verifying; `UPDATE user SET status = 'SUSPENDED' | 'ACTIVE'` (protecting against self-suspension); `UPDATE` / `DELETE` on `opportunity`; and `SELECT ... JOIN ... ORDER BY applied_at DESC LIMIT 100` for the audit panel.
+  - SQL: Subquery `SELECT COUNT(*)` dashboard aggregates (`Placement Rate`), `GROUP BY` posting/application counts, `UPDATE company SET is_verified = 1`, `UPDATE \`user\` SET status = %s`, `DELETE FROM opportunity`, and 4-table `JOIN` audit query (`LIMIT 100`).
 - **How to Explain It in 2 Sentences**:
-  > "The Admin Control Panel aggregates live MySQL counts for students, verified companies, open jobs, and the overall placement rate into a single `@require_role('ADMIN')` console. Administrators can approve pending companies (which notifies the recruiter and unlocks posting), suspend or reactivate users, moderate job postings, and audit every application's probability score."
+  > "Protected by `@require_role('ADMIN')`, the Admin Control Panel computes live MySQL `COUNT(*)` analytics and lists companies, users, jobs, and audited applications using explicit `JOIN` and `GROUP BY` queries. Admins verify pending companies, suspend or activate users, and moderate job postings in transactional SQL updates."
 
 ---
 
-### Feature 7: Automated Email & In-App Notification System (`NOTIFICATION` + `smtplib`)
+### Feature 7: Automated Email & In-App Notification System (`notification` + `smtplib`)
 
 - **Frontend File(s) & UI Trigger**:
-  - [app/templates/base.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/base.html#L43-L55): Navbar notification bell `#notif-bell-btn`, unread count badge `#notif-badge`, dropdown `#notif-dropdown`, and "Mark all read" button `#notif-mark-all`.
-  - [app/static/js/main.js](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/static/js/main.js#L115-L218): `initNotifications()` asynchronously calls `GET /api/notifications` on dropdown open and `POST /api/notifications/read` when clicking an unread item or "Mark all read".
+  - [app/templates/base.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/base.html#L43-L55): Navbar bell `#notif-bell-btn`, badge `#notif-badge`, dropdown `#notif-dropdown`, and `#notif-mark-all`.
+  - [app/static/js/main.js](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/static/js/main.js#L115-L218): `initNotifications()` calls `GET /api/notifications` and `POST /api/notifications/read`.
 - **Backend File(s) & Exact Function/Route Name**:
-  - `GET /api/notifications` → `list_notifications()` ([app/routers/api.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/api.py#L21-L58))
-  - `POST /api/notifications/read` → `mark_notifications_read()` ([app/routers/api.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/api.py#L61-L102))
-  - Notification service functions in [app/services/notifier.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/services/notifier.py):
-    - `send_email_notification()` (lines 25–53): Uses `smtplib.SMTP` + `EmailMessage` when `settings.smtp_configured` is True, or logs `[SMTP FALLBACK]` cleanly when SMTP credentials are omitted.
-    - `create_notification()` (lines 56–76)
-    - `notify_matching_students_for_opportunity()` (lines 79–106) — triggered in `create_opportunity()`
-    - `notify_application_status_change()` (lines 109–135) — triggered in `update_applicant_status()` & `schedule_interview()`
-    - `notify_interview_scheduled()` (lines 138–162) — triggered in `schedule_interview()`
-    - `notify_interview_confirmation()` (lines 165–187) — triggered in `respond_interview()`
-- **Database Table(s) & Key SQL/ORM Operation**:
-  - Table: `notification` (`user_id -> user.user_id ON DELETE CASCADE`, `is_read BOOLEAN DEFAULT FALSE`) ([app/models.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/models.py#L330-L348)).
-  - Operations: `INSERT` into `notification` on matching job creation, application stage change, interview scheduling, interview confirmation, and company verification; `SELECT ... WHERE user_id = ? ORDER BY created_at DESC LIMIT 20` and `COUNT` of `is_read = False`; bulk/single `UPDATE notification SET is_read = TRUE`.
+  - `GET /api/notifications` → `list_notifications()` ([app/routers/api.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/api.py#L20-L60))
+  - `POST /api/notifications/read` → `mark_notifications_read()` ([app/routers/api.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/api.py#L63-L114))
+  - [app/services/notifier.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/services/notifier.py): `send_email_notification()`, `create_notification()`, `notify_matching_students_for_opportunity()`, `notify_application_status_change()`, `notify_interview_scheduled()`, `notify_interview_confirmation()`.
+- **Database Table(s) & Key SQL Operation**:
+  - Table: `notification` (`user_id -> user.user_id ON DELETE CASCADE`).
+  - SQL: `INSERT INTO notification (user_id, title, message, is_read, created_at) VALUES (%s, %s, %s, 0, %s)`, `SELECT ... WHERE user_id = %s ORDER BY created_at DESC LIMIT 20`, `SELECT COUNT(*) ... WHERE is_read = 0`, and `UPDATE notification SET is_read = 1`.
 - **How to Explain It in 2 Sentences**:
-  > "Whenever a matching opportunity is posted, an application stage changes, or an interview is scheduled or confirmed, `notifier.py` persists an in-app record in the `notification` table and dispatches an email via Python's `smtplib` (falling back to structured logging if SMTP credentials are omitted). In the navbar, `main.js` fetches `/api/notifications` asynchronously so users see unread counts and can mark alerts read without reloading the page."
+  > "On matching job posts, stage updates, or interview events, `notifier.py` inserts an in-app record into the `notification` table via parameterized `INSERT` SQL and dispatches an email with `smtplib` (falling back to clean console logging when SMTP credentials are omitted). The navbar bell fetches `/api/notifications` asynchronously and marks items read via `UPDATE notification SET is_read = 1`."
 
 ---
 
-### Feature 8: Interview Scheduling & Conflict Detection (`INTERVIEW`)
+### Feature 8: Interview Scheduling & Conflict Detection (`interview`)
 
 - **Frontend File(s) & UI Trigger**:
-  - [app/templates/company/interviews.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/company/interviews.html): Recruiter scheduling form (`[data-interview-form]`) picking shortlisted candidate, date, time slot, format (`ONLINE` / `ON_CAMPUS`), and link/BRAC room number; submitted via `fetch('/company/interviews/schedule')` in [app/static/js/main.js](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/static/js/main.js#L488-L525) to show conflict errors inline.
-  - [app/templates/student/interviews.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/student/interviews.html): Student interview cards with `Confirm Attendance` (`CONFIRMED`) and `Request Reschedule` (`RESCHEDULE_REQUESTED`) buttons (`[data-interview-respond]` in [app/static/js/main.js](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/static/js/main.js#L313-L352)).
+  - [app/templates/company/interviews.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/company/interviews.html): `[data-interview-form]` submits asynchronously to `/company/interviews/schedule` ([app/static/js/main.js](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/static/js/main.js#L488-L525)).
+  - [app/templates/student/interviews.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/student/interviews.html): `[data-interview-respond]` buttons (`CONFIRMED` / `RESCHEDULE_REQUESTED`) call `/student/interviews/{id}/respond` ([app/static/js/main.js](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/static/js/main.js#L313-L352)).
 - **Backend File(s) & Exact Function/Route Name**:
-  - `GET /company/interviews` & `GET /company/interviews/schedule` → `interviews_page()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L540-L594))
-  - `POST /company/interviews/schedule` → `schedule_interview()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L597-L747))
-  - `GET /student/interviews` → `interviews_list()` ([app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py#L371-L397))
-  - `POST /student/interviews/{interview_id}/respond` → `respond_interview()` ([app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py#L400-L466))
-- **Database Table(s) & Key SQL/ORM Operation**:
-  - Table: `interview` (`application_id -> application.application_id UNIQUE ON DELETE CASCADE`) ([app/models.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/models.py#L301-L328)).
-  - Operations: Before inserting/updating, `schedule_interview()` runs a `JOIN` across `interview -> application -> opportunity` filtering `interview_date == interview_dt`, `time_slot == time_slot`, `application_id != current`, `application.status != 'REJECTED'`, and `OR(Application.student_id == student_id, Opportunity.company_id == company_id)`. If any row matches, it aborts with HTTP `409 Conflict`. Otherwise it inserts/updates `interview`, sets `application.status = 'INTERVIEW_SCHEDULED'`, and notifies the student.
+  - `GET /company/interviews` & `GET /company/interviews/schedule` → `interviews_page()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L710-L796))
+  - `POST /company/interviews/schedule` → `schedule_interview()` ([app/routers/company.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/company.py#L799-L971))
+  - `GET /student/interviews` → `interviews_list()` ([app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py#L438-L479))
+  - `POST /student/interviews/{interview_id}/respond` → `respond_interview()` ([app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py#L482-L561))
+- **Database Table(s) & Key SQL Operation**:
+  - Table: `interview` (`application_id INT NOT NULL UNIQUE`, `INDEX idx_interview_date_slot (interview_date, time_slot)`).
+  - SQL: Multi-table `INNER JOIN` conflict query checking `iv.interview_date = %s AND iv.time_slot = %s AND iv.application_id <> %s AND a.status <> 'REJECTED' AND (a.student_id = %s OR o.company_id = %s)`; returns HTTP `409 Conflict` if any row matches, otherwise inserts/updates `interview` and updates `application.status = 'INTERVIEW_SCHEDULED'`.
 - **How to Explain It in 2 Sentences**:
-  > "Recruiters schedule `ONLINE` or `ON_CAMPUS` interviews for shortlisted candidates, and before saving, the backend executes a multi-table `JOIN` conflict check ensuring neither the student nor the company is already booked for that date and time slot. Once scheduled, the student receives a notification and can asynchronously confirm attendance or request a reschedule."
+  > "Before saving a scheduled interview, `schedule_interview()` executes a parameterized `INNER JOIN` query across `interview`, `application`, and `opportunity` to verify neither the student nor the company has another active booking on that date and time slot. Once booked, the student is notified and can confirm or request a reschedule asynchronously."
 
 ---
 
 ### Feature 9: Resume Builder (PDF Export) & Skill Gap Recommendations
 
 - **Frontend File(s) & UI Trigger**:
-  - [app/templates/student/resume.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/student/resume.html):
-    - Profile & tag-based skill editor form (`POST /student/resume`).
-    - `Generate PDF Resume (BRAC CV)` / `Download PDF CV` buttons (`GET /student/resume/pdf`).
-    - "Skill Gap Recommendations" panel displaying top missing high-impact skills across all open jobs and per-opportunity missing skills.
-  - [app/templates/student/opportunities.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/student/opportunities.html#L69-L77): Displays "Missing High-Impact Skills (Skill Gap)" directly below each opportunity's match score.
+  - [app/templates/student/resume.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/student/resume.html): Profile/skill-tag editor (`POST /student/resume`), `Generate PDF Resume (BRAC CV)` (`GET /student/resume/pdf`), and aggregated Skill Gap Recommendations.
+  - [app/templates/student/opportunities.html](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/templates/student/opportunities.html#L69-L77): Per-opportunity "Missing High-Impact Skills (Skill Gap)".
 - **Backend File(s) & Exact Function/Route Name**:
-  - `GET /student/resume` → `resume_builder()` ([app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py#L469-L510)) — aggregates `missing_skills` with `collections.Counter` across open verified jobs.
-  - `POST /student/resume` → `update_resume_profile()` ([app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py#L513-L564)) — saves profile & runs `recalculate_student_reviews()`.
-  - `GET /student/resume/pdf` → `download_resume_pdf()` ([app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py#L567-L590))
+  - `GET /student/resume` → `resume_builder()` ([app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py#L564-L605))
+  - `POST /student/resume` → `update_resume_profile()` ([app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py#L608-L678))
+  - `GET /student/resume/pdf` → `download_resume_pdf()` ([app/routers/student.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/routers/student.py#L681-L709))
   - `BracResumePDF` & `generate_student_resume_pdf()` ([app/services/pdf_resume.py](file:///c:/Users/ASUS/Desktop/project%20cse%20370/careerbridge-brac-py/app/services/pdf_resume.py#L27-L159))
-- **Database Table(s) & Key SQL/ORM Operation**:
+- **Database Table(s) & Key SQL Operation**:
   - Tables: `student`, `opportunity`, `company`, `application`, `eligibility_review`.
-  - Operations: `UPDATE student` on profile edit followed by `SELECT application` + `UPSERT eligibility_review` for every existing application of that student; `SELECT student JOIN user` to populate the BRAC PDF CV (`BRAC_CV_<brac_id>.pdf`).
+  - SQL: `UPDATE student SET full_name = %s, department = %s, cgpa = %s, experience_years = %s, skills = %s, phone = %s, bio = %s WHERE student_id = %s`, followed by `recalculate_student_reviews()` updating `eligibility_review`. `download_resume_pdf()` runs `SELECT ... FROM student s INNER JOIN user u ON u.user_id = s.student_id`.
 - **How to Explain It in 2 Sentences**:
-  > "Our skill gap engine computes the set difference `opportunity.required_skills - student.skills` to highlight high-impact missing skills right below each match score and ranks the most in-demand gaps on the Resume page. On the same page, students can update their CGPA, experience, or skill tags—automatically recalculating all past `ELIGIBILITY_REVIEW` scores—and export a standardized BRAC University PDF CV generated on the fly with `fpdf2`."
+  > "The skill gap engine computes `opportunity.required_skills - student.skills` to surface missing high-impact skills under each role and rank the top missing skills across open jobs. Updating the student's resume runs a parameterized `UPDATE student` query, recalculates all `eligibility_review` rows, and lets students export a BRAC-branded PDF CV built with `fpdf2`."
 
 ---
 
 ## 3. Step-by-Step 5-Minute Live Demo Script
 
 **Before you start presenting:**
-- Make sure MySQL is running and launch `python run.py` inside `careerbridge-brac-py/`.
+- Ensure MySQL is running and launch `python run.py` inside `careerbridge-brac-py/`.
 - Open Chrome to `http://127.0.0.1:8000` (redirects to `/auth/login`).
-- Keep all seeded demo accounts handy — **every seeded account uses password `Password123!`**:
+- **All seeded demo accounts use password `Password123!`:**
   - **Admin:** `admin@bracu.ac.bd` / `Password123!`
   - **Verified Company (BRAC Bank PLC):** `talent@bracbank.com` / `Password123!`
-  - **Pending Company (ApexNext Technologies):** `hr@apexnext.io` / `Password123!` *(optional to show pending state)*
+  - **Pending Company (ApexNext Technologies):** `hr@apexnext.io` / `Password123!`
   - **Student 1 (Araf Rahman, CSE, CGPA 3.82, 1.5 yrs):** `araf.rahman@g.bracu.ac.bd` / `Password123!`
   - **Student 2 (Tasnim Hossain, CSE, CGPA 3.58, 0.5 yrs):** `tasnim.hossain@g.bracu.ac.bd` / `Password123!`
   - **Student 3 (Farhan Kabir, BBA, CGPA 3.35, 1.0 yrs):** `farhan.kabir@g.bracu.ac.bd` / `Password123!`
 
----
+### Step 1 (~1.5 mins): Admin → Verify Pending Company & Show Analytics
+1. Click **Admin — OCSAR System Admin** (`admin@bracu.ac.bd`) on `/auth/login`.
+2. On `/admin/dashboard`, point out the 4 live SQL aggregate cards (`Total Students: 3`, `Verified Companies: 1`, `Active Jobs: 4`, `Placement Rate: 50.0%`).
+3. In **Company Verification Queue**, click **Verify Company** next to `ApexNext Technologies` (`PENDING` → `VERIFIED`, `is_verified = 1`).
+4. Briefly demonstrate live search on the audit log and click **Logout**.
 
-### Step 1 (~1.5 mins): Log In as Admin → Verify Pending Company & Show Analytics
+### Step 2 (~1.5 mins): Company → Post Opportunity & Review Applicants
+1. Click **Verified Company — BRAC Bank PLC** (`talent@bracbank.com`).
+2. Go to **Opportunities** (`/company/opportunities`), create a new role (e.g., `Cloud & API Associate`, Min CGPA `3.25`, Exp `0.5`, skills `Python, FastAPI, Docker`), and click **Publish Opportunity**.
+3. Go to **Applicants** (`/company/applicants`), show candidates ranked by `probability_score`, and update a stage dropdown asynchronously (`fetch()` toast + badge update).
+4. Go to **Interviews** (`/company/interviews`) and note Araf Rahman's `10:00 AM - 10:30 AM` booking (optionally demonstrate the `409` conflict check if booking a second student at that exact date/slot), then **Logout**.
 
-1. On `/auth/login`, point out the **One-Click Demo Logins** panel and click **Admin — OCSAR System Admin** (`admin@bracu.ac.bd`).
-2. You land on `/admin/dashboard`:
-   - Highlight the **4 metric cards** at the top: `Total Students (3)`, `Verified Companies (1, 1 pending approval)`, `Active Jobs (4)`, and `Placement Rate` (`1 accepted of 2 apps = 50.0%`).
-   - Scroll to **Company Verification Queue**: point out `ApexNext Technologies` (`PENDING`). Click **Verify Company** — show the flash confirmation and note that `ApexNext Technologies` is now `VERIFIED` (`is_verified = True`) and received an in-app notification.
-   - Briefly show the live search inputs on **User Accounts Moderation**, **Opportunities Moderation**, and the **Applications & Eligibility Audit Log** (showing Araf's and Farhan's probability scores).
-3. Click **Logout** in the top-right navbar.
-
----
-
-### Step 2 (~1.5 mins): Log In as Company → Post Opportunity & Review Applicants
-
-1. On `/auth/login`, click **Verified Company — BRAC Bank PLC** (`talent@bracbank.com`).
-2. You land on `/company/dashboard`: point out open postings, applicant counts, and top-ranked candidates.
-3. Click **Opportunities** (`/company/opportunities`):
-   - In **Post New Opportunity**, enter e.g.:
-     - Title: `Cloud & API Associate`
-     - Type: `INTERNSHIP`
-     - Min CGPA: `3.25`, Required Exp: `0.5`, Deadline: any future date
-     - Required Skills (tag input): type `Python`, press Enter, type `FastAPI`, press Enter, type `Docker`, press Enter
-     - Description: `Support backend microservices and cloud deployments.`
-   - Click **Publish Opportunity** → point out the flash banner: *"Opportunity 'Cloud & API Associate' created! Notified matching student(s)."*
-4. Click **Applicants** (`/company/applicants`):
-   - Point out candidates ranked by **Shortlist Probability**, with PASS/FAIL badges for CGPA, Experience, and Skills, plus the `ELIGIBILITY_REVIEW` remarks.
-   - Change a candidate's stage dropdown (or show `Software Engineering Intern (Backend)`) via async `fetch()` and point out the instant toast notification + badge update without a page reload.
-5. Click **Interviews** (`/company/interviews`):
-   - Point out the seeded interview for `Araf Rahman` on `10:00 AM - 10:30 AM`.
-   - *(Optional quick wow moment)*: Try scheduling another candidate at the **exact same date and `10:00 AM - 10:30 AM` slot** to demonstrate the **409 Conflict Check** preventing recruiter double-booking.
-6. Click **Logout**.
-
----
-
-### Step 3 (~2 mins): Log In as Student → Notifications, Match & Skill Gaps, Apply, PDF CV, Confirm Interview
-
-1. On `/auth/login`, click **Student 1 — Araf Rahman (CSE, 3.82)** (`araf.rahman@g.bracu.ac.bd`).
-2. On `/student/dashboard`:
-   - Click the **Notification Bell** in the top navbar → show the live async dropdown (`GET /api/notifications`) containing both the scheduled interview alert and the newly posted `Cloud & API Associate` match alert! Click an unread notification to mark it read (`POST /api/notifications/read`).
-3. Click **Opportunities** (`/student/opportunities`):
-   - Point out the **Shortlist Probability %** bar, **CGPA / Exp / Skills PASS/FAIL badges**, and **Missing High-Impact Skills** box (e.g., `REST API` or `React` on *Junior Full-Stack Developer*).
-   - Click **One-Click Apply** on `Cloud & API Associate` → show the instant async update (`Applied (...% Match)`). Click or reload to note duplicate application prevention.
-4. Click **Resume & Skill Gaps** (`/student/resume`):
-   - Show the **Skill Gap Recommendations** summary on the right and the tag-based skill editor on the left.
-   - Click **Generate PDF Resume (BRAC CV)** → opens/downloads `BRAC_CV_22101101.pdf` formatted with BRAC navy branding, CGPA, skills, and bio.
-5. Click **Interviews** (`/student/interviews`):
-   - Click **Confirm Attendance** on the scheduled BRAC Bank interview → badge updates asynchronously to `CONFIRMED` and notifies the recruiter.
+### Step 3 (~2 mins): Student → Notifications, Match & Skill Gaps, Apply, PDF CV, Confirm Interview
+1. Click **Student 1 — Araf Rahman** (`araf.rahman@g.bracu.ac.bd`).
+2. Click the **Notification Bell** (`GET /api/notifications`) to show the interview alert and new matching job alert, and click an item to mark it read (`POST /api/notifications/read`).
+3. Visit **Opportunities** (`/student/opportunities`), point out PASS/FAIL badges, weighted probability bar, and **Missing High-Impact Skills**, then click **One-Click Apply** on `Cloud & API Associate`.
+4. Visit **Resume & Skill Gaps** (`/student/resume`) and click **Generate PDF Resume (BRAC CV)** (`BRAC_CV_22101101.pdf`).
+5. Visit **Interviews** (`/student/interviews`) and click **Confirm Attendance** (`CONFIRMED`).
 
 ---
 
 ## 4. Likely Faculty Viva Questions & Answers
 
-### Q1: How did you implement the EER Superclass/Subclass inheritance in MySQL and SQLAlchemy?
-**Answer:** In `app/models.py`, `User` (`user` table) acts as the superclass storing `user_id` (PK), unique `email`, `password_hash`, `role`, `status`, and `created_at`. The subclasses `Student` (`student_id`), `Company` (`company_id`), and `Admin` (`admin_id`) each use their primary key simultaneously as a `ForeignKey("user.user_id", ondelete="CASCADE")`. This guarantees a 1-to-1 specialization hierarchy with zero orphaned subclass rows when a parent `User` is deleted.
+### Q1: Why did you use direct PyMySQL SQL instead of an ORM like SQLAlchemy?
+**Answer:** Using `pymysql` directly with `DictCursor` (`app/database.py`) keeps every SQL query (`CREATE TABLE`, `JOIN`, `GROUP BY`, `INSERT`, `UPDATE`, `DELETE`, `COUNT(*)`) explicit and transparent in `schema.sql`, `setup_db.py`, `app/routers/*.py`, and `app/services/*.py`, with zero ORM overhead and zero `sqlalchemy` dependency in `requirements.txt`.
 
-### Q2: Why is `ELIGIBILITY_REVIEW` modeled as a weak entity?
-**Answer:** An eligibility review cannot exist independently of a student's application—it evaluates a specific `(student, opportunity)` submission. In `app/models.py` (`EligibilityReview`), `application_id` has `ForeignKey("application.application_id", ondelete="CASCADE")` with `unique=True`, and `Application.eligibility_review` has `cascade="all, delete-orphan"`. Deleting an `Application` automatically deletes its `EligibilityReview`.
+### Q2: How did you implement the EER Superclass/Subclass inheritance in `schema.sql`?
+**Answer:** In `schema.sql`, `user` is the superclass storing `user_id` (PK), unique `email`, `password_hash`, `role`, `status`, and `created_at`. The subclasses `student` (`student_id`), `company` (`company_id`), and `admin` (`admin_id`) each define their primary key as a `FOREIGN KEY` referencing `user(user_id) ON DELETE CASCADE`, guaranteeing 1-to-1 specialization and automatic cleanup.
 
-### Q3: How does your weighted probability formula work, and when is it persisted?
-**Answer:** In `app/services/matching_engine.py` (`evaluate_match()`), we compute:
-- `skill_match_pct = (|student_skills ∩ required_skills| / |required_skills|) * 100` (100% if none required)
+### Q3: Why is `eligibility_review` modeled as a weak entity?
+**Answer:** An eligibility review cannot exist without a parent `application`. In `schema.sql`, `eligibility_review.application_id` is `INT NOT NULL UNIQUE` with `FOREIGN KEY (application_id) REFERENCES application(application_id) ON DELETE CASCADE`, so deleting an application automatically removes its review.
+
+### Q4: How does the weighted probability formula work and stay synchronized?
+**Answer:** In `app/services/matching_engine.py` (`evaluate_match()`):
+- `skill_match_pct = (|student_skills ∩ required_skills| / |required_skills|) * 100`
 - `cgpa_score = min((student.cgpa / 4.0) * 100, 100)`
-- `exp_score = min((student.experience_years / required_exp) * 100, 100)` (100% if `required_exp == 0`)
+- `exp_score = min((student.experience_years / required_exp) * 100, 100)`
 - `probability_score = min(0.40 * skill_match_pct + 0.35 * cgpa_score + 0.25 * exp_score, 100)`
 
-`upsert_eligibility_review()` persists these scores and auto-generated remarks to `eligibility_review` when a student applies (`POST /student/apply`), when a student updates their profile (`POST /student/resume` via `recalculate_student_reviews()`), and when a company edits a job (`POST /company/opportunities/{id}/edit`).
+`upsert_eligibility_review()` runs `INSERT` or `UPDATE` on `eligibility_review` on application (`POST /student/apply`), on student profile edit (`POST /student/resume`), and on job edit (`POST /company/opportunities/{id}/edit`).
 
-### Q4: How do you prevent duplicate applications for the same job?
-**Answer:** Three layers enforce uniqueness:
-1. **UI Layer:** `opportunities_list()` checks `applied_map` and renders a disabled `Applied (...)` button (`app/templates/student/opportunities.html`).
-2. **Application Layer:** `apply_opportunity()` (`app/routers/student.py`) queries `Application` for `(student_id, opportunity_id)` before inserting and returns HTTP `409`.
-3. **Database Layer:** `Application.__table_args__` defines `UniqueConstraint("student_id", "opportunity_id", name="uq_student_opportunity")`, and `apply_opportunity()` catches `IntegrityError` if concurrent requests collide.
+### Q5: How do you prevent SQL injection without an ORM?
+**Answer:** Every single query in `app/database.py` (`fetch_one`, `fetch_all`, `execute_sql`), `app/dependencies.py`, `app/routers/*.py`, and `app/services/*.py` passes user inputs separately in a parameter tuple using PyMySQL's `%s` placeholders—never string formatting or f-strings. In `setup_db.py`, `DB_NAME` is also strictly validated against `^[A-Za-z0-9_]+$`.
 
-### Q5: How does interview conflict detection prevent double-booking?
-**Answer:** In `schedule_interview()` (`app/routers/company.py`), before inserting or updating an `Interview`, we query `Interview` joined with `Application` and `Opportunity` filtering for the same `interview_date` and `time_slot`, excluding the current `application_id` and `REJECTED` applications, with `or_(Application.student_id == application.student_id, Opportunity.company_id == company.company_id)`. If any conflict row is returned, the server rejects the request with HTTP `409 Conflict` and tells the recruiter which side (student or company) is already booked.
+### Q6: How do you prevent duplicate applications for the same opportunity?
+**Answer:** Three layers enforce it: (1) the UI disables the apply button when `applied_map` contains the opportunity, (2) `apply_opportunity()` runs a `SELECT application_id` check before inserting, and (3) `schema.sql` enforces `UNIQUE KEY uq_student_opportunity (student_id, opportunity_id)`, with `pymysql.err.IntegrityError` caught and rolled back as HTTP `409 Conflict`.
 
-### Q6: How do you prevent SQL Injection, CSRF attacks, and insecure password storage?
-**Answer:**
-- **SQL Injection:** All queries go through SQLAlchemy ORM (`app/models.py`, `app/routers/*.py`), which binds parameters via PyMySQL prepared statements; `setup_db.py` also validates `DB_NAME` against `^[A-Za-z0-9_]+$` before running `CREATE DATABASE`.
-- **CSRF Protection:** `get_or_create_csrf_token()` stores a 32-byte URL-safe random token in the signed session (`app/security.py`), injects it into every form and `<meta name="csrf-token">`, and `verify_csrf_token()` validates every `POST` request using constant-time `hmac.compare_digest()`.
-- **Password Hashing:** `app/security.py` uses `passlib` (`CryptContext(schemes=["bcrypt"])`) so plain-text passwords are never stored or logged.
+### Q7: How does interview conflict detection prevent double-booking?
+**Answer:** In `schedule_interview()` (`app/routers/company.py`), before saving, a raw SQL query joins `interview`, `application`, and `opportunity` checking `iv.interview_date = %s AND iv.time_slot = %s AND iv.application_id <> %s AND a.status <> 'REJECTED' AND (a.student_id = %s OR o.company_id = %s)`. Any match aborts with HTTP `409 Conflict`.
 
-### Q7: How does Role-Based Access Control (RBAC) work in FastAPI?
-**Answer:** In `app/dependencies.py`, `get_current_user()` reads `user_id` from the signed `SessionMiddleware` cookie (`careerbridge_session`), loads the `User` from MySQL, and blocks `SUSPENDED` accounts. On top of that, our custom `@require_role("STUDENT" | "COMPANY" | "ADMIN")` decorator wraps route handlers, checks `user.role`, and raises HTTP `403 Forbidden` if a user tries to access another role's endpoints (and `company.py` additionally checks `Opportunity.company_id == company.company_id` to prevent cross-company IDOR).
+### Q8: How are CSRF attacks and passwords handled?
+**Answer:** `app/security.py` generates a 32-byte URL-safe `csrf_token` stored in the signed `SessionMiddleware` cookie (`itsdangerous`) and checks every `POST` request with constant-time `hmac.compare_digest()`. Passwords are hashed using `passlib` bcrypt (`hash_password()` / `verify_password()`).
 
-### Q8: How do notifications work if no SMTP email server is configured?
-**Answer:** In `app/services/notifier.py`, `create_notification()` always persists an in-app row into the MySQL `notification` table first so the navbar bell (`/api/notifications`) works regardless of email settings. Then `send_email_notification()` checks `settings.smtp_configured` (`app/config.py`): if `SMTP_HOST`, `SMTP_USER`, and `SMTP_PASSWORD` are set in `.env`, it sends via `smtplib.SMTP` with TLS; otherwise it logs a clean `[SMTP FALLBACK]` message without crashing the request.
+### Q9: How does `@require_role` enforce Role-Based Access Control (RBAC)?
+**Answer:** `get_current_user()` (`app/dependencies.py`) runs a 4-table `LEFT JOIN` to load the active user and rejects `SUSPENDED` accounts. Then `@require_role("STUDENT" | "COMPANY" | "ADMIN")` verifies `user.role` and returns HTTP `403 Forbidden` on mismatch; company endpoints also include `AND company_id = %s` in every SQL `WHERE` clause to prevent cross-company access.
 
-### Q9: How is the standardized BRAC CV PDF generated?
-**Answer:** `generate_student_resume_pdf()` in `app/services/pdf_resume.py` uses `fpdf2` (`BracResumePDF` subclassing `FPDF`) to draw a BRAC-navy header banner, academic snapshot box (CGPA, experience, department), profile summary, education, skills, and footer directly in memory, returning raw PDF bytes streamed with `Content-Disposition: attachment; filename="BRAC_CV_<brac_id>.pdf"` from `GET /student/resume/pdf`.
-
-### Q10: What happens when a new company registers—can it immediately post jobs?
-**Answer:** No. In `register_submit()` (`app/routers/auth.py`), `COMPANY` accounts are created with `UserStatus.PENDING` and `Company.is_verified = False`. In `app/routers/company.py` (`create_opportunity()`), the backend checks `if not company.is_verified:` and rejects posting, and `app/templates/company/opportunities.html` hides the creation form until an Admin clicks **Verify Company** in `/admin/dashboard` (`verify_company()` in `app/routers/admin.py`).
+### Q10: How do notifications work when SMTP credentials are not provided?
+**Answer:** `create_notification()` (`app/services/notifier.py`) always runs `INSERT INTO notification` first so the in-app navbar bell (`/api/notifications`) works offline. Then `send_email_notification()` checks `settings.smtp_configured`; if configured, it sends via `smtplib.SMTP` with TLS, otherwise it logs `[SMTP FALLBACK]` cleanly.
