@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     DB_USER: str = "root"
     DB_PASSWORD: str = ""
     DB_NAME: str = "careerbridge_brac"
+    DB_SSL: bool = False
 
     # SMTP settings (optional)
     SMTP_HOST: str = ""

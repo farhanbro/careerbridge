@@ -44,6 +44,13 @@ def ensure_database_exists() -> None:
     if not re.fullmatch(r"[A-Za-z0-9_]+", settings.DB_NAME):
         raise ValueError(f"Unsafe database name: {settings.DB_NAME}")
 
+    try:
+        conn = get_db_connection(use_db=True)
+        conn.close()
+        return
+    except Exception:
+        pass
+
     conn = get_db_connection(use_db=False)
     try:
         with conn.cursor() as cursor:

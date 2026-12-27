@@ -2,6 +2,7 @@
 
 from collections.abc import Generator
 import json
+import ssl
 from typing import Any
 
 import pymysql
@@ -44,6 +45,11 @@ def get_db_connection(use_db: bool = True) -> Connection:
     }
     if use_db:
         kwargs["database"] = settings.DB_NAME
+    if settings.DB_SSL:
+        ssl_ctx = ssl.create_default_context()
+        ssl_ctx.check_hostname = False
+        ssl_ctx.verify_mode = ssl.CERT_NONE
+        kwargs["ssl"] = ssl_ctx
     return pymysql.connect(**kwargs)
 
 
